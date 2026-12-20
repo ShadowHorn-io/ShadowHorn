@@ -9,7 +9,7 @@ import threading
 from pathlib import Path
 from flask import Flask, request, jsonify, make_response, Response
 from flask_cors import CORS
-from pymongo import MongoClient
+from db import get_mongo_client
 
 # -----------------------------
 # OSINT Collectors
@@ -67,7 +67,7 @@ register_auth_routes(app)
 # MongoDB Connection
 # -----------------------------
 MONGO_URI = os.environ.get("MONGO_URI", "mongodb://localhost:27017/")
-client = MongoClient(MONGO_URI)
+client = get_mongo_client(MONGO_URI)
 
 settings_db = client["settings_db"]
 api_collection = settings_db["api_keys"]

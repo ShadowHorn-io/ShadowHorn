@@ -6,8 +6,8 @@ Produces structured report dicts for:
 """
 
 import datetime
-from pymongo import MongoClient
 from bson import ObjectId
+from db import get_mongo_client
 
 _SEVERITY_MAP = {
     "critical": 4,
@@ -220,7 +220,7 @@ def _auto_recommendations_investigation(severity_dist: dict, type_dist: dict, to
 # ---------------------------------------------------------------------------
 
 def generate_investigation_report(investigation_id: str, mongo_uri: str) -> dict:
-    client = MongoClient(mongo_uri)
+    client = get_mongo_client(mongo_uri)
     db = client["data_db"]
     inv_col = db["investigations"]
     ti_col = db["threat_intel"]
@@ -312,7 +312,7 @@ def generate_investigation_report(investigation_id: str, mongo_uri: str) -> dict
 
 
 def generate_ioc_report(ioc_value: str, mongo_uri: str) -> dict:
-    client = MongoClient(mongo_uri)
+    client = get_mongo_client(mongo_uri)
     db = client["data_db"]
     ti_col = db["threat_intel"]
 

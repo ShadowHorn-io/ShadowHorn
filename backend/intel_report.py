@@ -97,9 +97,9 @@ def generate_intel_report(
         return {"error": "Missing identifier for intelligence report generation"}
 
     try:
-        from pymongo import MongoClient
+        from db import get_mongo_client
 
-        client = MongoClient(mongo_uri)
+        client = get_mongo_client(mongo_uri)
         corr_db = client.get_database("data_correlation")
         corr_coll = corr_db.get_collection("correlations")
         doc = corr_coll.find_one({"identifier": identifier})

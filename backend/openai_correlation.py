@@ -201,8 +201,8 @@ def get_openrouter_key_from_db(mongo_uri: str = "mongodb://localhost:27017/") ->
         return OPENAI_API_KEY
 
     try:
-        from pymongo import MongoClient
-        client = MongoClient(mongo_uri)
+        from db import get_mongo_client
+        client = get_mongo_client(mongo_uri)
         settings_db = client["settings_db"]
         api_collection = settings_db["api_keys"]
         doc = api_collection.find_one() or {}
@@ -1014,7 +1014,7 @@ def run_deep_clean_correlation(
     progress_callback: Optional function(step: str, platform: str, status: str)
                       to report progress in real-time
     """
-    from pymongo import MongoClient
+    from db import get_mongo_client
     
     def report(step: str, platform: str = "", status: str = ""):
         if progress_callback:
@@ -1023,7 +1023,7 @@ def run_deep_clean_correlation(
     report("init", "", "Starting deep clean correlation...")
     
     try:
-        client_db = MongoClient(mongo_uri)
+        client_db = get_mongo_client(mongo_uri)
         data_db = client_db.get_database("data_db")
         
         # Collection to store cleaned data
@@ -1813,8 +1813,8 @@ def run_correlation(
     structured_osint: Any = None
     if identifier:
         try:
-            from pymongo import MongoClient
-            client = MongoClient(mongo_uri)
+            from db import get_mongo_client
+            client = get_mongo_client(mongo_uri)
             db = client.get_database("data_db")
             all_data = []
             # iterate over known collections and pull the `data` field for the identifier
