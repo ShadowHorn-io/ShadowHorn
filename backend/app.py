@@ -1703,6 +1703,18 @@ def api_cleanup():
 
 
 # -----------------------------
+# Health Check Endpoint
+# -----------------------------
+@app.route("/api/health", methods=["GET"])
+def health_check():
+    try:
+        client.admin.command("ping")
+        return jsonify({"status": "ok", "database": "connected"}), 200
+    except Exception:
+        return jsonify({"status": "degraded", "database": "disconnected"}), 503
+
+
+# -----------------------------
 # Initialize default user on startup
 # -----------------------------
 ensure_default_user()
