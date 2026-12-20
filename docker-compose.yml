@@ -28,7 +28,7 @@ services:
     restart: unless-stopped
     environment:
       - MONGO_URI=mongodb://mongo:27017/
-      - JWT_SECRET=${JWT_SECRET:-shadowhorn-secret-change-in-production}
+      - JWT_SECRET=${JWT_SECRET:-}
       - FLASK_DEBUG=false
       # When using local FLAN AI, use 1 worker to avoid duplicate model loading (OOM)
       # Without local AI, 2 workers is fine

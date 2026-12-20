@@ -18,12 +18,18 @@ RUN if [ "$INSTALL_LOCAL_AI" = "true" ]; then \
 
 COPY . .
 
-RUN mkdir -p osint_results
+RUN useradd --create-home --shell /usr/sbin/nologin shadowhorn && \
+    mkdir -p /app/osint_results && \
+    chown -R shadowhorn:shadowhorn /app
+
+USER shadowhorn
 
 EXPOSE 5000
 
 ENV MONGO_URI=mongodb://mongo:27017/
-ENV JWT_SECRET=change-me-in-production
 ENV FLASK_DEBUG=false
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/health', timeout=3)" || exit 1
 
 CMD ["sh", "-c", "gunicorn --bind 0.0.0.0:5000 --workers ${GUNICORN_WORKERS:-2} --timeout ${GUNICORN_TIMEOUT:-300} app:app"]
