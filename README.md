@@ -248,7 +248,7 @@ The easiest way to run ShadowHorn. Three containers: frontend (Nginx), backend (
 #### Standard Build (OpenRouter only)
 
 ```bash
-git clone https://github.com/furious-05/ShadowHorn.git
+git clone https://github.com/ShadowHorn-io/ShadowHorn.git
 cd ShadowHorn
 docker compose build
 docker compose up -d
@@ -261,7 +261,7 @@ Open `http://localhost:8080` in your browser.
 Includes `torch`, `transformers`, and `sentence-transformers` for local model inference without needing OpenRouter.
 
 ```bash
-git clone https://github.com/furious-05/ShadowHorn.git
+git clone https://github.com/ShadowHorn-io/ShadowHorn.git
 cd ShadowHorn
 INSTALL_LOCAL_AI=true docker compose build --no-cache
 GUNICORN_WORKERS=1 GUNICORN_TIMEOUT=600 docker compose up -d
@@ -311,7 +311,7 @@ For development or when you prefer running services individually.
 #### Windows
 
 ```powershell
-git clone https://github.com/furious-05/ShadowHorn.git
+git clone https://github.com/ShadowHorn-io/ShadowHorn.git
 cd ShadowHorn
 
 # Backend
@@ -329,7 +329,7 @@ npm install
 #### Linux / macOS
 
 ```bash
-git clone https://github.com/furious-05/ShadowHorn.git
+git clone https://github.com/ShadowHorn-io/ShadowHorn.git
 cd ShadowHorn
 
 # Backend
