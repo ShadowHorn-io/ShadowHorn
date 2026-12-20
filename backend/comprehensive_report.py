@@ -7,7 +7,7 @@ that combines all data from correlation into one powerful, actionable document.
 import json
 from typing import Optional, Dict, Any
 from datetime import datetime
-from pymongo import MongoClient
+from db import get_mongo_client
 
 
 def generate_comprehensive_report(
@@ -20,7 +20,7 @@ def generate_comprehensive_report(
         return {"error": "Missing identifier for report generation"}
 
     try:
-        client = MongoClient(mongo_uri)
+        client = get_mongo_client(mongo_uri)
         corr_db = client.get_database("data_correlation")
         corr_coll = corr_db.get_collection("correlations")
         doc = corr_coll.find_one({"identifier": identifier})

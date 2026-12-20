@@ -7,9 +7,14 @@ import time
 import secrets
 from functools import wraps
 from flask import request, jsonify, g
-from pymongo import MongoClient
+from db import get_mongo_client
 
-JWT_SECRET = os.environ.get("JWT_SECRET", secrets.token_hex(32))
+_WEAK_JWT_SECRETS = {
+    "",
+    "change-me-in-production",
+    "shadowhorn-secret-change-in-production",
+}
+_cached_jwt_secret: str | None = None
 TOKEN_EXPIRY = 86400  # 24 hours
 
 DEFAULT_USERNAME = "shadowhorn"
@@ -17,9 +22,52 @@ DEFAULT_PASSWORD = "ShadowHorn@2026"
 
 MONGO_URI = os.environ.get("MONGO_URI", "mongodb://localhost:27017/")
 
+# Endpoints that remain accessible while a user must rotate the default password.
+_PASSWORD_CHANGE_EXEMPT_PATHS = {
+    "/api/auth/change-password",
+    "/api/auth/verify",
+}
+
 
 def _get_mongo_client():
-    return MongoClient(MONGO_URI)
+    return get_mongo_client(MONGO_URI)
+
+
+def get_jwt_secret() -> str:
+    """Return the active JWT signing secret.
+
+    Uses JWT_SECRET when set to a non-placeholder value; otherwise generates
+    and persists a 256-bit secret in MongoDB so all Gunicorn workers agree on
+    the same key across requests and restarts.
+    """
+    global _cached_jwt_secret
+    if _cached_jwt_secret is not None:
+        return _cached_jwt_secret
+
+    env_secret = (os.environ.get("JWT_SECRET") or "").strip()
+    if env_secret not in _WEAK_JWT_SECRETS:
+        _cached_jwt_secret = env_secret
+        return _cached_jwt_secret
+
+    try:
+        config_coll = _get_mongo_client()["settings_db"]["app_config"]
+        doc = config_coll.find_one({"_id": "jwt_secret"})
+        if doc and doc.get("value"):
+            _cached_jwt_secret = doc["value"]
+            return _cached_jwt_secret
+
+        generated = secrets.token_hex(32)
+        try:
+            config_coll.insert_one({"_id": "jwt_secret", "value": generated})
+            _cached_jwt_secret = generated
+        except Exception:
+            # Another worker inserted concurrently; read back the winning value.
+            doc = config_coll.find_one({"_id": "jwt_secret"})
+            _cached_jwt_secret = doc["value"] if doc and doc.get("value") else generated
+        return _cached_jwt_secret
+    except Exception:
+        _cached_jwt_secret = secrets.token_hex(32)
+        return _cached_jwt_secret
 
 
 def get_auth_collection():
@@ -54,7 +102,7 @@ def _b64url_decode(s: str) -> bytes:
 
 def _sign(signing_input: str) -> str:
     sig = hmac.new(
-        JWT_SECRET.encode(), signing_input.encode(), hashlib.sha256
+        get_jwt_secret().encode(), signing_input.encode(), hashlib.sha256
     ).digest()
     return _b64url_encode(sig)
 
@@ -128,6 +176,13 @@ def require_auth(f):
 
         g.current_user = payload.get("sub")
         g.must_change_password = payload.get("must_change_password", False)
+
+        if g.must_change_password and request.path not in _PASSWORD_CHANGE_EXEMPT_PATHS:
+            return jsonify({
+                "error": "Password change required before accessing this endpoint",
+                "must_change_password": True,
+            }), 403
+
         return f(*args, **kwargs)
     return decorated
 
