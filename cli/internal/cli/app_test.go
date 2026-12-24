@@ -13,15 +13,21 @@ import (
 )
 
 type fakeRuntime struct {
-	dockerErr    error
-	pullCalls    int
-	upCalls      int
-	downCalls    int
-	lastWipe     bool
-	restartCalls int
-	resetUser    string
-	resetPass    string
-	services     []compose.ServiceStatus
+	dockerErr       error
+	daemonErr       error
+	composeErr      error
+	installDockerN  int
+	installComposeN int
+	startDaemonN    int
+	addGroupN       int
+	pullCalls       int
+	upCalls         int
+	downCalls       int
+	lastWipe        bool
+	restartCalls    int
+	resetUser       string
+	resetPass       string
+	services        []compose.ServiceStatus
 }
 
 func (f *fakeRuntime) CheckDockerCLI(context.Context) (string, error) {
@@ -30,12 +36,40 @@ func (f *fakeRuntime) CheckDockerCLI(context.Context) (string, error) {
 	}
 	return "Docker version 27.0.0", nil
 }
-func (f *fakeRuntime) CheckDockerDaemon(context.Context) error { return f.dockerErr }
+func (f *fakeRuntime) CheckDockerDaemon(context.Context) error {
+	if f.daemonErr != nil {
+		return f.daemonErr
+	}
+	return f.dockerErr
+}
 func (f *fakeRuntime) CheckComposeV2(context.Context) (string, error) {
+	if f.composeErr != nil {
+		return "", f.composeErr
+	}
 	if f.dockerErr != nil {
 		return "", f.dockerErr
 	}
 	return "2.29.0", nil
+}
+func (f *fakeRuntime) InstallDocker(context.Context) error {
+	f.installDockerN++
+	f.dockerErr = nil
+	return nil
+}
+func (f *fakeRuntime) InstallComposeV2Plugin(context.Context) error {
+	f.installComposeN++
+	f.composeErr = nil
+	return nil
+}
+func (f *fakeRuntime) StartDockerDaemon(context.Context) error {
+	f.startDaemonN++
+	f.daemonErr = nil
+	return nil
+}
+func (f *fakeRuntime) AddCurrentUserToDockerGroup(context.Context) error {
+	f.addGroupN++
+	f.daemonErr = nil
+	return nil
 }
 func (f *fakeRuntime) Pull(context.Context, *config.Config) error {
 	f.pullCalls++
@@ -209,5 +243,58 @@ func TestDoctorReportsDockerFailure(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "[FAIL]") {
 		t.Fatalf("expected [FAIL] markers in doctor output:\n%s", out.String())
+	}
+}
+
+func TestInitAutoBootstrapsMissingComposeAndDocker(t *testing.T) {
+	// Case 1: Kali-style host with Docker installed, Compose v2 missing.
+	rt := &fakeRuntime{composeErr: errors.New("compose missing")}
+	app, _, _ := newTestApp(t, rt, "")
+
+	if err := app.Run(context.Background(), []string{"init", "--yes", "--no-start"}); err != nil {
+		t.Fatalf("init with missing compose failed: %v", err)
+	}
+	if rt.installComposeN != 1 || rt.installDockerN != 0 {
+		t.Fatalf("expected installCompose=1 installDocker=0, got %d/%d", rt.installComposeN, rt.installDockerN)
+	}
+
+	// Case 2: Fresh host with no Docker, permission error after daemon start, no Compose.
+	rt2 := &fakeRuntime{
+		dockerErr:  errors.New("docker not installed"),
+		daemonErr:  compose.ErrDockerPermissionDenied,
+		composeErr: errors.New("compose missing"),
+	}
+	app2, _, _ := newTestApp(t, rt2, "")
+	if err := app2.Run(context.Background(), []string{"init", "--yes", "--no-start"}); err != nil {
+		t.Fatalf("init full bootstrap failed: %v", err)
+	}
+	if rt2.installDockerN != 1 || rt2.addGroupN != 1 || rt2.installComposeN != 1 {
+		t.Fatalf("unexpected bootstrap counts: docker=%d group=%d compose=%d",
+			rt2.installDockerN, rt2.addGroupN, rt2.installComposeN)
+	}
+
+	// Case 3: Declining interactive prompt aborts cleanly without installing.
+	rt3 := &fakeRuntime{composeErr: errors.New("compose missing")}
+	app3, _, _ := newTestApp(t, rt3, "n\n")
+	if err := app3.Run(context.Background(), []string{"init", "--no-start"}); err == nil {
+		t.Fatal("expected error when user declines compose install")
+	}
+	if rt3.installComposeN != 0 {
+		t.Fatal("should not install compose when user declined")
+	}
+}
+
+func TestDoctorFixRepairsMissingCompose(t *testing.T) {
+	rt := &fakeRuntime{composeErr: errors.New("compose missing")}
+	app, out, _ := newTestApp(t, rt, "")
+
+	if err := app.Run(context.Background(), []string{"doctor", "--fix", "--yes"}); err != nil {
+		t.Fatalf("doctor --fix failed: %v\n%s", err, out.String())
+	}
+	if rt.installComposeN != 1 {
+		t.Fatalf("expected doctor --fix to install compose once, got %d", rt.installComposeN)
+	}
+	if !strings.Contains(out.String(), "All required checks passed") {
+		t.Fatalf("expected doctor success output:\n%s", out.String())
 	}
 }

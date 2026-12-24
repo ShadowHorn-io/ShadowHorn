@@ -30,6 +30,10 @@ type Runtime interface {
 	CheckDockerCLI(ctx context.Context) (string, error)
 	CheckDockerDaemon(ctx context.Context) error
 	CheckComposeV2(ctx context.Context) (string, error)
+	InstallDocker(ctx context.Context) error
+	InstallComposeV2Plugin(ctx context.Context) error
+	StartDockerDaemon(ctx context.Context) error
+	AddCurrentUserToDockerGroup(ctx context.Context) error
 	Pull(ctx context.Context, cfg *config.Config) error
 	Up(ctx context.Context, cfg *config.Config, build bool) error
 	Down(ctx context.Context, cfg *config.Config, wipeVolumes bool) error
@@ -97,7 +101,7 @@ func (a *App) Run(ctx context.Context, args []string) error {
 	case "status", "ps":
 		return a.cmdStatus(ctx, rest)
 	case "doctor":
-		return a.cmdDoctor(ctx)
+		return a.cmdDoctor(ctx, rest)
 	case "logs":
 		return a.cmdLogs(ctx, rest)
 	case "creds", "credentials":
@@ -165,7 +169,8 @@ func (a *App) cmdInit(ctx context.Context, args []string) error {
 	a.printBanner()
 	fmt.Fprintf(a.Out, "  First-time ShadowHorn setup\n\n")
 
-	if err := a.ensureDockerReady(ctx); err != nil {
+	reader := bufio.NewReader(a.In)
+	if err := a.ensureDockerReadyInteractive(ctx, reader, *yes); err != nil {
 		return err
 	}
 
@@ -209,7 +214,6 @@ func (a *App) cmdInit(ctx context.Context, args []string) error {
 	}
 
 	if !*yes {
-		reader := bufio.NewReader(a.In)
 		if *port == 0 {
 			if ans := prompt(a.Out, reader, fmt.Sprintf("  Web UI port [%d]: ", cfg.Port)); ans != "" {
 				if v, err := strconv.Atoi(ans); err == nil && v >= 1 && v <= 65535 {
@@ -400,8 +404,26 @@ func (a *App) cmdStatus(ctx context.Context, _ []string) error {
 	return nil
 }
 
-func (a *App) cmdDoctor(ctx context.Context) error {
+func (a *App) cmdDoctor(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
+	fs.SetOutput(a.Err)
+	fix := fs.Bool("fix", false, "automatically install/start missing Docker or Docker Compose dependencies")
+	yes := fs.Bool("yes", false, "accept auto-fix prompts without asking")
+	fs.BoolVar(yes, "y", false, "accept auto-fix prompts without asking")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+
 	a.printBanner()
+	if *fix {
+		fmt.Fprintf(a.Out, "  Checking and repairing ShadowHorn prerequisites...\n\n")
+		reader := bufio.NewReader(a.In)
+		if err := a.ensureDockerReadyInteractive(ctx, reader, *yes); err != nil {
+			return err
+		}
+		fmt.Fprintln(a.Out)
+	}
+
 	fmt.Fprintf(a.Out, "  Running ShadowHorn diagnostics...\n\n")
 
 	failures := 0
@@ -454,7 +476,7 @@ func (a *App) cmdDoctor(ctx context.Context) error {
 
 	fmt.Fprintln(a.Out)
 	if failures > 0 {
-		return fmt.Errorf("doctor found %d issue(s) to fix", failures)
+		return fmt.Errorf("doctor found %d issue(s) to fix (tip: run `shadowhorn doctor --fix` to auto-repair Docker/Compose)", failures)
 	}
 	fmt.Fprintf(a.Out, "  All required checks passed.\n")
 	return nil
@@ -663,6 +685,86 @@ func (a *App) ensureDockerReady(ctx context.Context) error {
 	return nil
 }
 
+// ensureDockerReadyInteractive checks Docker CLI, daemon/socket access, and
+// Docker Compose, offering one-key automatic installation/repair when missing.
+func (a *App) ensureDockerReadyInteractive(ctx context.Context, reader *bufio.Reader, autoYes bool) error {
+	confirm := func(question string) bool {
+		if autoYes {
+			return true
+		}
+		ans := strings.ToLower(prompt(a.Out, reader, question))
+		return ans == "" || ans == "y" || ans == "yes"
+	}
+
+	// 1. Docker CLI
+	if _, err := a.RT.CheckDockerCLI(ctx); err != nil {
+		fmt.Fprintf(a.Out, "  Docker was not found on this machine.\n")
+		if !confirm("  Install Docker automatically now? [Y/n]: ") {
+			return err
+		}
+		if instErr := a.RT.InstallDocker(ctx); instErr != nil {
+			return fmt.Errorf("automatic Docker install failed: %w", instErr)
+		}
+		if _, err := a.RT.CheckDockerCLI(ctx); err != nil {
+			return err
+		}
+	}
+
+	// 2. Docker Daemon & socket permissions
+	if err := a.RT.CheckDockerDaemon(ctx); err != nil {
+		if errors.Is(err, compose.ErrDockerPermissionDenied) {
+			fmt.Fprintf(a.Out, "  Permission denied accessing the Docker socket.\n")
+			if !confirm("  Add your user to the 'docker' group and continue via sudo for this session? [Y/n]: ") {
+				return err
+			}
+			if grpErr := a.RT.AddCurrentUserToDockerGroup(ctx); grpErr != nil {
+				return fmt.Errorf("configure docker group: %w", grpErr)
+			}
+		} else {
+			fmt.Fprintf(a.Out, "  Docker daemon is not running.\n")
+			if !confirm("  Start the Docker service automatically now? [Y/n]: ") {
+				return err
+			}
+			if startErr := a.RT.StartDockerDaemon(ctx); startErr != nil {
+				return fmt.Errorf("start Docker daemon: %w", startErr)
+			}
+		}
+		if err := a.RT.CheckDockerDaemon(ctx); err != nil {
+			// On Linux, after starting daemon, the user may still lack socket group access.
+			if errors.Is(err, compose.ErrDockerPermissionDenied) {
+				if confirm("  Docker started, but your user needs 'docker' group access. Configure now? [Y/n]: ") {
+					if grpErr := a.RT.AddCurrentUserToDockerGroup(ctx); grpErr != nil {
+						return fmt.Errorf("configure docker group: %w", grpErr)
+					}
+					if err := a.RT.CheckDockerDaemon(ctx); err != nil {
+						return err
+					}
+				} else {
+					return err
+				}
+			} else {
+				return err
+			}
+		}
+	}
+
+	// 3. Docker Compose v2 plugin (or standalone docker-compose)
+	if _, err := a.RT.CheckComposeV2(ctx); err != nil {
+		fmt.Fprintf(a.Out, "  Docker Compose v2 plugin is not installed.\n")
+		if !confirm("  Download Docker Compose v2 to ~/.docker/cli-plugins/docker-compose (no sudo required)? [Y/n]: ") {
+			return err
+		}
+		if instErr := a.RT.InstallComposeV2Plugin(ctx); instErr != nil {
+			return fmt.Errorf("automatic Docker Compose install failed: %w", instErr)
+		}
+		if _, err := a.RT.CheckComposeV2(ctx); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
 func (a *App) loadOrHintInit() (*config.Config, error) {
 	if !config.Exists(a.HomeDir) {
 		return nil, fmt.Errorf("ShadowHorn is not initialized yet (%s not found). Run `shadowhorn` to set it up", config.ConfigPath(a.HomeDir))
@@ -701,7 +803,7 @@ Commands:
   stop       Stop all services (keeps all MongoDB & OSINT data)
   restart    Restart all services
   status     Show live container status, health check, and URLs
-  doctor     Diagnose Docker, Compose, ports, config, and backend health
+  doctor     Diagnose Docker, Compose, ports, config, and health (--fix to auto-repair)
   logs       View service logs (usage: shadowhorn logs [backend|frontend|mongo] [-f])
   creds      Show login URL/credentials (--reveal) or reset password (creds reset)
   config     Show or update config (config show | config set <key> <val> | config path)
