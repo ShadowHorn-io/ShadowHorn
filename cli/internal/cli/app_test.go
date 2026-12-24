@@ -13,7 +13,7 @@ import (
 )
 
 type fakeRuntime struct {
-	dockerErr    erro
+	dockerErr    error
 	pullCalls    int
 	upCalls      int
 	downCalls    int
@@ -26,14 +26,14 @@ type fakeRuntime struct {
 
 func (f *fakeRuntime) CheckDockerCLI(context.Context) (string, error) {
 	if f.dockerErr != nil {
-		return "", f.dockerEr
+		return "", f.dockerErr
 	}
 	return "Docker version 27.0.0", nil
 }
 func (f *fakeRuntime) CheckDockerDaemon(context.Context) error { return f.dockerErr }
 func (f *fakeRuntime) CheckComposeV2(context.Context) (string, error) {
 	if f.dockerErr != nil {
-		return "", f.dockerEr
+		return "", f.dockerErr
 	}
 	return "2.29.0", nil
 }
@@ -66,7 +66,7 @@ func (f *fakeRuntime) ResetPasswordInBackend(_ context.Context, _ *config.Config
 
 func newTestApp(t *testing.T, rt *fakeRuntime, stdin string) (*App, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
-	var out, errOut bytes.Buffe
+	var out, errOut bytes.Buffer
 	app := &App{
 		HomeDir: t.TempDir(),
 		WorkDir: t.TempDir(),

@@ -28,15 +28,15 @@ type BuildInfo struct {
 // Runtime abstracts Docker/Compose operations so CLI behavior can be unit tested.
 type Runtime interface {
 	CheckDockerCLI(ctx context.Context) (string, error)
-	CheckDockerDaemon(ctx context.Context) erro
+	CheckDockerDaemon(ctx context.Context) error
 	CheckComposeV2(ctx context.Context) (string, error)
-	Pull(ctx context.Context, cfg *config.Config) erro
-	Up(ctx context.Context, cfg *config.Config, build bool) erro
-	Down(ctx context.Context, cfg *config.Config, wipeVolumes bool) erro
-	Restart(ctx context.Context, cfg *config.Config) erro
-	Logs(ctx context.Context, cfg *config.Config, service string, follow bool, tail int) erro
+	Pull(ctx context.Context, cfg *config.Config) error
+	Up(ctx context.Context, cfg *config.Config, build bool) error
+	Down(ctx context.Context, cfg *config.Config, wipeVolumes bool) error
+	Restart(ctx context.Context, cfg *config.Config) error
+	Logs(ctx context.Context, cfg *config.Config, service string, follow bool, tail int) error
 	Ps(ctx context.Context, cfg *config.Config) ([]compose.ServiceStatus, error)
-	ResetPasswordInBackend(ctx context.Context, cfg *config.Config, username, newPassword string) erro
+	ResetPasswordInBackend(ctx context.Context, cfg *config.Config, username, newPassword string) error
 }
 
 // App is the top-level ShadowHorn CLI application.
@@ -44,20 +44,20 @@ type App struct {
 	HomeDir    string
 	WorkDir    string
 	Build      BuildInfo
-	In         io.Reade
-	Out        io.Write
-	Err        io.Write
+	In         io.Reader
+	Out        io.Writer
+	Err        io.Writer
 	RT         Runtime
 	HealthFunc func(ctx context.Context, url string) (*compose.HealthResponse, error)
 	WaitFunc   func(ctx context.Context, url string, timeout time.Duration) (*compose.HealthResponse, error)
-	OpenFunc   func(url string) erro
+	OpenFunc   func(url string) error
 }
 
 // NewApp creates a production App bound to standard streams and Docker Compose.
 func NewApp(build BuildInfo) (*App, error) {
 	homeDir, err := config.HomeDir()
 	if err != nil {
-		return nil, er
+		return nil, err
 	}
 	wd, _ := os.Getwd()
 	return &App{
@@ -75,7 +75,7 @@ func NewApp(build BuildInfo) (*App, error) {
 }
 
 // Run dispatches a CLI invocation. Running `shadowhorn` with no arguments
-// launches the smart workflow (one-time wizard on first run, otherwise start o
+// launches the smart workflow (one-time wizard on first run, otherwise start or
 // display live status).
 func (a *App) Run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
@@ -128,7 +128,7 @@ func (a *App) cmdSmartLaunch(ctx context.Context) error {
 
 	cfg, err := config.Load(a.HomeDir)
 	if err != nil {
-		return er
+		return err
 	}
 
 	if hr, err := a.HealthFunc(ctx, cfg.HealthURL()); err == nil && hr.Status == "ok" {
@@ -159,28 +159,28 @@ func (a *App) cmdInit(ctx context.Context, args []string) error {
 	noOpen := fs.Bool("no-open", false, "Do not open browser automatically")
 
 	if err := fs.Parse(args); err != nil {
-		return er
+		return err
 	}
 
 	a.printBanner()
 	fmt.Fprintf(a.Out, "  First-time ShadowHorn setup\n\n")
 
 	if err := a.ensureDockerReady(ctx); err != nil {
-		return er
+		return err
 	}
 
 	var cfg *config.Config
-	var err erro
+	var err error
 	if config.Exists(a.HomeDir) {
 		cfg, err = config.Load(a.HomeDir)
 		if err != nil {
-			return er
+			return err
 		}
 		fmt.Fprintf(a.Out, "  Loaded existing configuration from %s\n", config.ConfigPath(a.HomeDir))
 	} else {
 		cfg, err = config.NewDefault()
 		if err != nil {
-			return er
+			return err
 		}
 	}
 
@@ -236,7 +236,7 @@ func (a *App) cmdInit(ctx context.Context, args []string) error {
 	}
 
 	if err := config.Save(a.HomeDir, cfg); err != nil {
-		return er
+		return err
 	}
 
 	fmt.Fprintf(a.Out, "\n  Saved configuration : %s\n", config.ConfigPath(a.HomeDir))
@@ -255,7 +255,7 @@ func (a *App) cmdInit(ctx context.Context, args []string) error {
 				fmt.Fprintf(a.Out, "\n  Pre-built image pull failed; detected local ShadowHorn repo at %s — building locally instead...\n", localRepo)
 				cfg.SourceDir = localRepo
 				if saveErr := config.Save(a.HomeDir, cfg); saveErr != nil {
-					return saveEr
+					return saveErr
 				}
 				*build = true
 			} else {
@@ -265,7 +265,7 @@ func (a *App) cmdInit(ctx context.Context, args []string) error {
 	}
 
 	if err := a.startStack(ctx, cfg, *build || cfg.SourceDir != "", *noOpen || !cfg.AutoOpenBrowser); err != nil {
-		return er
+		return err
 	}
 
 	a.printCredentialsBox(cfg, true)
@@ -278,15 +278,15 @@ func (a *App) cmdStart(ctx context.Context, args []string) error {
 	noOpen := fs.Bool("no-open", false, "do not open browser automatically")
 	build := fs.Bool("build", false, "rebuild local images before starting")
 	if err := fs.Parse(args); err != nil {
-		return er
+		return err
 	}
 
 	cfg, err := a.loadOrHintInit()
 	if err != nil {
-		return er
+		return err
 	}
 	if err := a.ensureDockerReady(ctx); err != nil {
-		return er
+		return err
 	}
 	if *build && cfg.SourceDir == "" {
 		if repo := config.DetectSourceRepo(a.WorkDir); repo != "" {
@@ -310,7 +310,7 @@ func (a *App) startStack(ctx context.Context, cfg *config.Config, build bool, no
 	hr, err := a.WaitFunc(ctx, cfg.HealthURL(), 90*time.Second)
 	if err != nil {
 		fmt.Fprintf(a.Err, "  Warning: backend did not become healthy yet (%v).\n  Inspect logs with `shadowhorn logs backend`.\n", err)
-		return er
+		return err
 	}
 
 	fmt.Fprintf(a.Out, "\n  ShadowHorn is ready! (database: %s)\n", hr.Database)
@@ -326,14 +326,14 @@ func (a *App) startStack(ctx context.Context, cfg *config.Config, build bool, no
 func (a *App) cmdStop(ctx context.Context, args []string) error {
 	cfg, err := a.loadOrHintInit()
 	if err != nil {
-		return er
+		return err
 	}
 	if err := a.ensureDockerReady(ctx); err != nil {
-		return er
+		return err
 	}
 	fmt.Fprintf(a.Out, "Stopping ShadowHorn services (data volumes preserved)...\n")
 	if err := a.RT.Down(ctx, cfg, false); err != nil {
-		return er
+		return err
 	}
 	fmt.Fprintf(a.Out, "ShadowHorn stopped. Run `shadowhorn` to start again.\n")
 	return nil
@@ -342,18 +342,18 @@ func (a *App) cmdStop(ctx context.Context, args []string) error {
 func (a *App) cmdRestart(ctx context.Context, args []string) error {
 	cfg, err := a.loadOrHintInit()
 	if err != nil {
-		return er
+		return err
 	}
 	if err := a.ensureDockerReady(ctx); err != nil {
-		return er
+		return err
 	}
 	fmt.Fprintf(a.Out, "Restarting ShadowHorn services...\n")
 	if err := a.RT.Restart(ctx, cfg); err != nil {
-		return er
+		return err
 	}
 	hr, err := a.WaitFunc(ctx, cfg.HealthURL(), 60*time.Second)
 	if err != nil {
-		return er
+		return err
 	}
 	fmt.Fprintf(a.Out, "ShadowHorn restarted & healthy (database: %s) -> %s\n", hr.Database, cfg.UIURL())
 	return nil
@@ -362,7 +362,7 @@ func (a *App) cmdRestart(ctx context.Context, args []string) error {
 func (a *App) cmdStatus(ctx context.Context, _ []string) error {
 	cfg, err := a.loadOrHintInit()
 	if err != nil {
-		return er
+		return err
 	}
 	a.printBanner()
 	fmt.Fprintf(a.Out, "  Config : %s\n", config.ConfigPath(a.HomeDir))
@@ -467,12 +467,12 @@ func (a *App) cmdLogs(ctx context.Context, args []string) error {
 	fs.BoolVar(follow, "follow", false, "follow log output")
 	tail := fs.Int("tail", 100, "number of lines to show from the end")
 	if err := fs.Parse(args); err != nil {
-		return er
+		return err
 	}
 
 	cfg, err := a.loadOrHintInit()
 	if err != nil {
-		return er
+		return err
 	}
 	service := ""
 	if fs.NArg() > 0 {
@@ -484,7 +484,7 @@ func (a *App) cmdLogs(ctx context.Context, args []string) error {
 func (a *App) cmdCreds(ctx context.Context, args []string) error {
 	cfg, err := a.loadOrHintInit()
 	if err != nil {
-		return er
+		return err
 	}
 
 	if len(args) > 0 && strings.EqualFold(args[0], "reset") {
@@ -492,25 +492,25 @@ func (a *App) cmdCreds(ctx context.Context, args []string) error {
 		fs.SetOutput(a.Err)
 		customPw := fs.String("password", "", "new password (leave empty to auto-generate a strong random password)")
 		if err := fs.Parse(args[1:]); err != nil {
-			return er
+			return err
 		}
 
 		newPw := strings.TrimSpace(*customPw)
 		if newPw == "" {
 			newPw, err = config.GeneratePassword(18)
 			if err != nil {
-				return er
+				return err
 			}
 		} else if len(newPw) < 8 {
 			return errors.New("password must be at least 8 characters")
 		}
 
 		if err := a.RT.ResetPasswordInBackend(ctx, cfg, cfg.Username, newPw); err != nil {
-			return er
+			return err
 		}
 		cfg.InitialPassword = newPw
 		if err := config.Save(a.HomeDir, cfg); err != nil {
-			return er
+			return err
 		}
 		fmt.Fprintf(a.Out, "Admin password reset successfully (password change will be prompted on next login).\n")
 		a.printCredentialsBox(cfg, true)
@@ -521,7 +521,7 @@ func (a *App) cmdCreds(ctx context.Context, args []string) error {
 	fs.SetOutput(a.Err)
 	reveal := fs.Bool("reveal", false, "print the initial password in plain text")
 	if err := fs.Parse(args); err != nil {
-		return er
+		return err
 	}
 
 	a.printCredentialsBox(cfg, *reveal)
@@ -539,7 +539,7 @@ func (a *App) cmdConfig(_ context.Context, args []string) error {
 
 	cfg, err := a.loadOrHintInit()
 	if err != nil {
-		return er
+		return err
 	}
 
 	if len(args) == 0 || strings.EqualFold(args[0], "show") {
@@ -563,10 +563,10 @@ func (a *App) cmdConfig(_ context.Context, args []string) error {
 			return errors.New("usage: shadowhorn config set <key> <value>")
 		}
 		if err := cfg.Set(args[1], args[2]); err != nil {
-			return er
+			return err
 		}
 		if err := config.Save(a.HomeDir, cfg); err != nil {
-			return er
+			return err
 		}
 		fmt.Fprintf(a.Out, "Updated %s = %s. Run `shadowhorn restart` (or `shadowhorn start`) to apply.\n", args[1], args[2])
 		return nil
@@ -580,23 +580,23 @@ func (a *App) cmdUpgrade(ctx context.Context, args []string) error {
 	fs.SetOutput(a.Err)
 	tag := fs.String("tag", "", "upgrade to a specific image tag (e.g. v1.1.0)")
 	if err := fs.Parse(args); err != nil {
-		return er
+		return err
 	}
 
 	cfg, err := a.loadOrHintInit()
 	if err != nil {
-		return er
+		return err
 	}
 	if err := a.ensureDockerReady(ctx); err != nil {
-		return er
+		return err
 	}
 
 	if *tag != "" {
 		if err := cfg.Set("image_tag", *tag); err != nil {
-			return er
+			return err
 		}
 		if err := config.Save(a.HomeDir, cfg); err != nil {
-			return er
+			return err
 		}
 	}
 
@@ -607,7 +607,7 @@ func (a *App) cmdUpgrade(ctx context.Context, args []string) error {
 
 	fmt.Fprintf(a.Out, "Pulling latest ShadowHorn images (tag: %s)...\n", cfg.ImageTag)
 	if err := a.RT.Pull(ctx, cfg); err != nil {
-		return er
+		return err
 	}
 	return a.startStack(ctx, cfg, false, true)
 }
@@ -618,12 +618,12 @@ func (a *App) cmdReset(ctx context.Context, args []string) error {
 	yes := fs.Bool("yes", false, "skip confirmation prompt")
 	fs.BoolVar(yes, "y", false, "skip confirmation prompt")
 	if err := fs.Parse(args); err != nil {
-		return er
+		return err
 	}
 
 	cfg, err := a.loadOrHintInit()
 	if err != nil {
-		return er
+		return err
 	}
 	if !*yes {
 		reader := bufio.NewReader(a.In)
@@ -635,10 +635,10 @@ func (a *App) cmdReset(ctx context.Context, args []string) error {
 	}
 
 	if err := a.ensureDockerReady(ctx); err != nil {
-		return er
+		return err
 	}
 	if err := a.RT.Down(ctx, cfg, true); err != nil {
-		return er
+		return err
 	}
 	fmt.Fprintf(a.Out, "ShadowHorn stack stopped and volumes removed. Run `shadowhorn` for a clean start.\n")
 	return nil
@@ -652,13 +652,13 @@ func (a *App) cmdVersion() error {
 
 func (a *App) ensureDockerReady(ctx context.Context) error {
 	if _, err := a.RT.CheckDockerCLI(ctx); err != nil {
-		return er
+		return err
 	}
 	if err := a.RT.CheckDockerDaemon(ctx); err != nil {
-		return er
+		return err
 	}
 	if _, err := a.RT.CheckComposeV2(ctx); err != nil {
-		return er
+		return err
 	}
 	return nil
 }
@@ -711,12 +711,12 @@ Commands:
   help       Show this help message
 
 Examples:
-  shadowhorn                     # One-time setup on first run, instant launch thereafte
+  shadowhorn                     # One-time setup on first run, instant launch thereafter
   shadowhorn init --yes          # Unattended setup with defaults
   shadowhorn init --build        # Build from a local git clone of ShadowHorn
   shadowhorn config set port 9090
   shadowhorn creds reset
-  shadowhorn docto
+  shadowhorn doctor
 `, a.Build.Version)
 }
 

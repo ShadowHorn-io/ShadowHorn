@@ -106,7 +106,7 @@ func GenerateHexSecret(nBytes int) (string, error) {
 	}
 	buf := make([]byte, nBytes)
 	if _, err := rand.Read(buf); err != nil {
-		return "", er
+		return "", err
 	}
 	return hex.EncodeToString(buf), nil
 }
@@ -128,7 +128,7 @@ func GeneratePassword(length int) (string, error) {
 	pick := func(charset string) (byte, error) {
 		n, err := rand.Int(rand.Reader, big.NewInt(int64(len(charset))))
 		if err != nil {
-			return 0, er
+			return 0, err
 		}
 		return charset[n.Int64()], nil
 	}
@@ -138,14 +138,14 @@ func GeneratePassword(length int) (string, error) {
 	for i, set := range required {
 		ch, err := pick(set)
 		if err != nil {
-			return "", er
+			return "", err
 		}
 		out[i] = ch
 	}
 	for i := len(required); i < length; i++ {
 		ch, err := pick(all)
 		if err != nil {
-			return "", er
+			return "", err
 		}
 		out[i] = ch
 	}
@@ -154,7 +154,7 @@ func GeneratePassword(length int) (string, error) {
 	for i := len(out) - 1; i > 0; i-- {
 		jBig, err := rand.Int(rand.Reader, big.NewInt(int64(i+1)))
 		if err != nil {
-			return "", er
+			return "", err
 		}
 		j := int(jBig.Int64())
 		out[i], out[j] = out[j], out[i]
@@ -222,7 +222,7 @@ func (c *Config) HealthURL() string {
 func Load(dir string) (*Config, error) {
 	raw, err := os.ReadFile(ConfigPath(dir))
 	if err != nil {
-		return nil, er
+		return nil, err
 	}
 	var cfg Config
 	if err := json.Unmarshal(raw, &cfg); err != nil {
@@ -250,7 +250,7 @@ func Load(dir string) (*Config, error) {
 		cfg.Username = DefaultUsername
 	}
 	if err := cfg.Validate(); err != nil {
-		return nil, er
+		return nil, err
 	}
 	return &cfg, nil
 }
@@ -258,7 +258,7 @@ func Load(dir string) (*Config, error) {
 // Save writes config.json and .env atomically inside dir with restrictive permissions.
 func Save(dir string, cfg *Config) error {
 	if err := cfg.Validate(); err != nil {
-		return er
+		return err
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create config directory %s: %w", dir, err)
@@ -266,18 +266,18 @@ func Save(dir string, cfg *Config) error {
 
 	payload, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
-		return er
+		return err
 	}
 	payload = append(payload, '\n')
 	if err := writeFileAtomic(ConfigPath(dir), payload, 0o600); err != nil {
-		return er
+		return err
 	}
 	return writeFileAtomic(EnvPath(dir), []byte(cfg.RenderEnv()), 0o600)
 }
 
 // RenderEnv serializes the config to Docker Compose .env format.
 func (c *Config) RenderEnv() string {
-	var b strings.Builde
+	var b strings.Builder
 	b.WriteString("# Managed by the shadowhorn CLI. Edit via `shadowhorn config set`.\n")
 	fmt.Fprintf(&b, "SHADOWHORN_PORT=%d\n", c.Port)
 	fmt.Fprintf(&b, "SHADOWHORN_API_PORT=%d\n", c.APIPort)
@@ -375,7 +375,7 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".shadowhorn-tmp-*")
 	if err != nil {
-		return er
+		return err
 	}
 	tmpName := tmp.Name()
 	cleanup := true
@@ -387,17 +387,17 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 
 	if err := tmp.Chmod(perm); err != nil {
 		_ = tmp.Close()
-		return er
+		return err
 	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		return er
+		return err
 	}
 	if err := tmp.Close(); err != nil {
-		return er
+		return err
 	}
 	if err := os.Rename(tmpName, path); err != nil {
-		return er
+		return err
 	}
 	cleanup = false
 	return nil

@@ -41,9 +41,9 @@ type HealthResponse struct {
 // Client wraps Docker and Docker Compose v2 operations for ShadowHorn.
 type Client struct {
 	HomeDir string
-	Stdout  io.Write
-	Stderr  io.Write
-	Stdin   io.Reade
+	Stdout  io.Writer
+	Stderr  io.Writer
+	Stdin   io.Reader
 }
 
 // NewClient constructs a Compose client rooted at homeDir.
@@ -59,7 +59,7 @@ func NewClient(homeDir string, in io.Reader, out, errOut io.Writer) *Client {
 // EnsureComposeFile writes the embedded production docker-compose.yml into HomeDir.
 func (c *Client) EnsureComposeFile() (string, error) {
 	if err := os.MkdirAll(c.HomeDir, 0o700); err != nil {
-		return "", er
+		return "", err
 	}
 	target := config.ComposePath(c.HomeDir)
 	if err := os.WriteFile(target, prodComposeYAML, 0o644); err != nil {
@@ -108,7 +108,7 @@ func (c *Client) baseArgs(cfg *config.Config, useSource bool) ([]string, string,
 
 	composeFile, err := c.EnsureComposeFile()
 	if err != nil {
-		return nil, "", er
+		return nil, "", err
 	}
 	return []string{"compose", "-p", ProjectName, "-f", c.dockerPath(composeFile), "--env-file", envFile}, c.HomeDir, nil
 }
@@ -145,7 +145,7 @@ func (c *Client) dockerPath(p string) string {
 func (c *Client) Pull(ctx context.Context, cfg *config.Config) error {
 	args, workDir, err := c.baseArgs(cfg, false)
 	if err != nil {
-		return er
+		return err
 	}
 	args = append(args, "pull")
 	return c.stream(ctx, workDir, "docker", args...)
@@ -156,7 +156,7 @@ func (c *Client) Up(ctx context.Context, cfg *config.Config, build bool) error {
 	useSource := build && cfg.SourceDir != ""
 	args, workDir, err := c.baseArgs(cfg, useSource)
 	if err != nil {
-		return er
+		return err
 	}
 	args = append(args, "up", "-d")
 	if useSource {
@@ -171,7 +171,7 @@ func (c *Client) Down(ctx context.Context, cfg *config.Config, wipeVolumes bool)
 	useSource := cfg.SourceDir != ""
 	args, workDir, err := c.baseArgs(cfg, useSource)
 	if err != nil {
-		return er
+		return err
 	}
 	args = append(args, "down", "--remove-orphans")
 	if wipeVolumes {
@@ -185,7 +185,7 @@ func (c *Client) Restart(ctx context.Context, cfg *config.Config) error {
 	useSource := cfg.SourceDir != ""
 	args, workDir, err := c.baseArgs(cfg, useSource)
 	if err != nil {
-		return er
+		return err
 	}
 	args = append(args, "restart")
 	return c.stream(ctx, workDir, "docker", args...)
@@ -196,7 +196,7 @@ func (c *Client) Logs(ctx context.Context, cfg *config.Config, service string, f
 	useSource := cfg.SourceDir != ""
 	args, workDir, err := c.baseArgs(cfg, useSource)
 	if err != nil {
-		return er
+		return err
 	}
 	args = append(args, "logs", fmt.Sprintf("--tail=%d", tail))
 	if follow {
@@ -213,7 +213,7 @@ func (c *Client) Ps(ctx context.Context, cfg *config.Config) ([]ServiceStatus, e
 	useSource := cfg.SourceDir != ""
 	args, workDir, err := c.baseArgs(cfg, useSource)
 	if err != nil {
-		return nil, er
+		return nil, err
 	}
 	args = append(args, "ps", "--all", "--format", "json")
 	raw, err := c.capture(ctx, workDir, "docker", args...)
@@ -221,7 +221,7 @@ func (c *Client) Ps(ctx context.Context, cfg *config.Config) ([]ServiceStatus, e
 		if detail := strings.TrimSpace(raw); detail != "" {
 			return nil, fmt.Errorf("%w: %s", err, detail)
 		}
-		return nil, er
+		return nil, err
 	}
 	return ParsePsJSON(raw)
 }
@@ -260,7 +260,7 @@ func (c *Client) ResetPasswordInBackend(ctx context.Context, cfg *config.Config,
 	useSource := cfg.SourceDir != ""
 	args, workDir, err := c.baseArgs(cfg, useSource)
 	if err != nil {
-		return er
+		return err
 	}
 	args = append(args,
 		"exec", "-T",
@@ -283,12 +283,12 @@ func (c *Client) ResetPasswordInBackend(ctx context.Context, cfg *config.Config,
 func CheckHealth(ctx context.Context, healthURL string) (*HealthResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, healthURL, nil)
 	if err != nil {
-		return nil, er
+		return nil, err
 	}
 	client := &http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, er
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -308,13 +308,13 @@ func CheckHealth(ctx context.Context, healthURL string) (*HealthResponse, error)
 // WaitForHealthy polls healthURL until healthy or timeout expires.
 func WaitForHealthy(ctx context.Context, healthURL string, timeout time.Duration) (*HealthResponse, error) {
 	deadline := time.Now().Add(timeout)
-	var lastErr erro
+	var lastErr error
 	for time.Now().Before(deadline) {
 		hr, err := CheckHealth(ctx, healthURL)
 		if err == nil {
 			return hr, nil
 		}
-		lastErr = er
+		lastErr = err
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -330,10 +330,10 @@ func WaitForHealthy(ctx context.Context, healthURL string, timeout time.Duration
 func (c *Client) stream(ctx context.Context, workDir, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	if workDir != "" {
-		cmd.Dir = workDi
+		cmd.Dir = workDir
 	}
 	cmd.Stdout = c.Stdout
-	cmd.Stderr = c.Stder
+	cmd.Stderr = c.Stderr
 	cmd.Stdin = c.Stdin
 	return cmd.Run()
 }
@@ -341,11 +341,11 @@ func (c *Client) stream(ctx context.Context, workDir, name string, args ...strin
 func (c *Client) capture(ctx context.Context, workDir, name string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	if workDir != "" {
-		cmd.Dir = workDi
+		cmd.Dir = workDir
 	}
-	var buf bytes.Buffe
+	var buf bytes.Buffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
 	err := cmd.Run()
-	return buf.String(), er
+	return buf.String(), err
 }

@@ -15,7 +15,7 @@ need_cmd() {
 }
 
 need_cmd curl
-need_cmd ta
+need_cmd tar
 
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
 case "$OS" in
