@@ -74,9 +74,15 @@ fi
 
 tar -xzf "${TMP_DIR}/${ARCHIVE}" -C "${TMP_DIR}"
 
-INSTALL_DIR="${SHADOWHORN_INSTALL_DIR:-/usr/local/bin}"
-if [ ! -d "$INSTALL_DIR" ] || [ ! -w "$INSTALL_DIR" ]; then
-    INSTALL_DIR="${HOME}/.local/bin"
+INSTALL_DIR="${SHADOWHORN_INSTALL_DIR:-}"
+if [ -z "$INSTALL_DIR" ]; then
+    if [ -d "/usr/local/bin" ] && [ -w "/usr/local/bin" ]; then
+        INSTALL_DIR="/usr/local/bin"
+    else
+        INSTALL_DIR="${HOME}/.local/bin"
+        mkdir -p "$INSTALL_DIR"
+    fi
+else
     mkdir -p "$INSTALL_DIR"
 fi
 
@@ -86,11 +92,13 @@ chmod +x "${INSTALL_DIR}/${BIN_NAME}"
 echo ""
 echo "Installed ${BIN_NAME} ${VERSION} to ${INSTALL_DIR}/${BIN_NAME}"
 case ":${PATH}:" in
-    *":${INSTALL_DIR}:"*) ;;
+    *":${INSTALL_DIR}:"*)
+        echo "Next step: run 'shadowhorn' to complete one-time setup and launch!"
+        ;;
     *)
-        echo "Add ${INSTALL_DIR} to your PATH:"
-        echo "  export PATH=\"${INSTALL_DIR}:\$PATH\""
+        echo ""
+        echo "Note: ${INSTALL_DIR} is not yet in your current PATH."
+        echo "Run this once (or add it to ~/.bashrc / ~/.zshrc):"
+        echo "  export PATH=\"${INSTALL_DIR}:\$PATH\" && shadowhorn"
         ;;
 esac
-echo ""
-echo "Next step: run 'shadowhorn' to complete one-time setup and launch!"

@@ -197,22 +197,21 @@ const Login = ({ onLogin }) => {
           </p>
         </div>
 
-        {/* Default Credentials */}
-        <div className={`w-full text-xs p-4 rounded-xl mb-6 font-mono ${
+        {/* First-time login hint */}
+        <div className={`w-full text-xs p-4 rounded-xl mb-6 ${
           isDark
-            ? "bg-gradient-to-r from-slate-800/80 to-slate-900/80 border border-slate-700/50"
-            : "bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200/60"
+            ? "bg-gradient-to-r from-slate-800/80 to-slate-900/80 border border-slate-700/50 text-gray-300"
+            : "bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200/60 text-gray-700"
         }`}>
-          <p className={`text-[10px] uppercase tracking-widest mb-2 font-sans font-semibold ${isDark ? "text-gray-500" : "text-gray-400"}`}>
-            Default Credentials
+          <p className={`text-[10px] uppercase tracking-widest mb-1.5 font-semibold ${isDark ? "text-gray-400" : "text-gray-500"}`}>
+            First-Time Login
           </p>
-          <p className="mb-1">
-            <span className={isDark ? "text-gray-400" : "text-gray-500"}>Username: </span>
-            <span className={`font-semibold ${isDark ? "text-white" : "text-gray-900"}`}>shadowhorn</span>
-          </p>
-          <p>
-            <span className={isDark ? "text-gray-400" : "text-gray-500"}>Password: </span>
-            <span className={`font-semibold ${isDark ? "text-white" : "text-gray-900"}`}>ShadowHorn@2026</span>
+          <p className="leading-relaxed">
+            Username: <span className="font-mono font-semibold">shadowhorn</span>. Using the CLI? Run{" "}
+            <code className={`px-1.5 py-0.5 rounded font-mono ${isDark ? "bg-black/40 text-blue-300" : "bg-white text-blue-700"}`}>
+              shadowhorn creds --reveal
+            </code>{" "}
+            for your generated password.
           </p>
         </div>
 
