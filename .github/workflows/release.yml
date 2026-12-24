@@ -56,6 +56,10 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.meta.outputs.tags_backend }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/ShadowHorn-io/ShadowHorn
+            org.opencontainers.image.description=ShadowHorn OSINT & Threat Intelligence backend API
+            org.opencontainers.image.licenses=MIT
           cache-from: type=gha,scope=backend
           cache-to: type=gha,mode=max,scope=backend
 
@@ -69,6 +73,10 @@ jobs:
           build-args: |
             VITE_API_URL=
           tags: ${{ steps.meta.outputs.tags_frontend }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/ShadowHorn-io/ShadowHorn
+            org.opencontainers.image.description=ShadowHorn OSINT & Threat Intelligence web UI
+            org.opencontainers.image.licenses=MIT
           cache-from: type=gha,scope=frontend
           cache-to: type=gha,mode=max,scope=frontend
 
