@@ -239,9 +239,51 @@ All keys are configured from **Settings → API Key Configuration** in the UI an
 
 ## 💻 Installation
 
-### Docker (Recommended)
+### Quick Install — ShadowHorn CLI (Recommended)
 
-The easiest way to run ShadowHorn. Three containers: frontend (Nginx), backend (Flask/Gunicorn), and MongoDB.
+Install the standalone `shadowhorn` CLI once (no `git clone`, Python, or Node required on your host — only [Docker](https://docs.docker.com/get-docker/)), then run **`shadowhorn`**:
+
+**Linux / macOS:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/ShadowHorn-io/ShadowHorn/main/scripts/install.sh | sh
+shadowhorn
+```
+
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/ShadowHorn-io/ShadowHorn/main/scripts/install.ps1 | iex
+shadowhorn
+```
+
+**Or build the CLI from source (Go 1.23+):**
+```bash
+go install github.com/ShadowHorn-io/ShadowHorn/cli/cmd/shadowhorn@latest
+shadowhorn
+```
+
+**What happens when you type `shadowhorn`:**
+1. **First run:** launches a one-time setup wizard (choose port/bind address, generates a unique `JWT_SECRET` and random initial admin password stored in `~/.shadowhorn/`), pulls pre-built `ghcr.io/shadowhorn-io` containers, waits for `/api/health`, prints your credentials, and opens `http://127.0.0.1:8080`.
+2. **Every run after that:** starts ShadowHorn (or prints live status if already running) in seconds.
+
+**Useful CLI Commands:**
+
+| Command | Description |
+|---------|-------------|
+| `shadowhorn` | Smart launch (first-time setup wizard, or start & open UI) |
+| `shadowhorn status` | Live container status, health check, and URLs |
+| `shadowhorn stop` / `restart` | Stop or restart services (preserves all MongoDB & OSINT data) |
+| `shadowhorn doctor` | Diagnose Docker, Compose, ports, config, and backend health |
+| `shadowhorn logs [backend\|frontend\|mongo] -f` | Follow service logs |
+| `shadowhorn creds [--reveal]` / `creds reset` | View login details or rotate admin password |
+| `shadowhorn config show` / `config set port 9090` | Inspect or change deployment settings |
+| `shadowhorn upgrade` | Pull latest container images without touching your data |
+| `shadowhorn reset` | Stop services and wipe database volumes (with confirmation) |
+
+---
+
+### Docker Compose (From Source)
+
+If you prefer cloning the repository and building images locally:
 
 **Prerequisites:** [Docker](https://docs.docker.com/get-docker/) and [Docker Compose](https://docs.docker.com/compose/install/)
 

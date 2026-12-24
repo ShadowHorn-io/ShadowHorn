@@ -1,0 +1,42 @@
+services:
+  mongo:
+    image: mongo:7
+    restart: unless-stopped
+    volumes:
+      - mongo_data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--eval", "db.adminCommand('ping')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    image: ghcr.io/shadowhorn-io/shadowhorn-backend:${SHADOWHORN_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      - MONGO_URI=mongodb://mongo:27017/
+      - JWT_SECRET=${JWT_SECRET}
+      - SHADOWHORN_INIT_PASSWORD=${SHADOWHORN_INIT_PASSWORD:-}
+      - FLASK_DEBUG=false
+      - GUNICORN_WORKERS=${GUNICORN_WORKERS:-2}
+      - GUNICORN_TIMEOUT=${GUNICORN_TIMEOUT:-300}
+    depends_on:
+      mongo:
+        condition: service_healthy
+    ports:
+      - "${SHADOWHORN_BIND:-127.0.0.1}:${SHADOWHORN_API_PORT:-5000}:5000"
+    volumes:
+      - osint_results:/app/osint_results
+
+  frontend:
+    image: ghcr.io/shadowhorn-io/shadowhorn-frontend:${SHADOWHORN_IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "${SHADOWHORN_BIND:-127.0.0.1}:${SHADOWHORN_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  mongo_data:
+  osint_results:

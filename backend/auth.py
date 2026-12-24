@@ -145,6 +145,17 @@ def decode_token(token: str) -> dict | None:
         return None
 
 
+def get_initial_password() -> str:
+    """Return the initial admin password for first-time database seeding.
+
+    Honors SHADOWHORN_INIT_PASSWORD when provided (e.g., generated per-install
+    by the ShadowHorn CLI) and falls back to DEFAULT_PASSWORD for raw compose
+    deployments.
+    """
+    env_pw = (os.environ.get("SHADOWHORN_INIT_PASSWORD") or "").strip()
+    return env_pw if env_pw else DEFAULT_PASSWORD
+
+
 def ensure_default_user():
     """Create default user if no users exist in the database."""
     coll = get_auth_collection()
@@ -153,12 +164,35 @@ def ensure_default_user():
         try:
             coll.insert_one({
                 "username": DEFAULT_USERNAME,
-                "password": hash_password(DEFAULT_PASSWORD),
+                "password": hash_password(get_initial_password()),
                 "must_change_password": True,
                 "created_at": int(time.time()),
             })
         except Exception:
             pass
+
+
+def reset_user_password(username: str, new_password: str, must_change: bool = True) -> bool:
+    """Reset or create an admin user's password (used by `shadowhorn creds reset`)."""
+    if not username or len(new_password) < 8:
+        raise ValueError("Username required and password must be at least 8 characters")
+    coll = get_auth_collection()
+    coll.create_index("username", unique=True)
+    coll.update_one(
+        {"username": username},
+        {
+            "$set": {
+                "password": hash_password(new_password),
+                "must_change_password": bool(must_change),
+            },
+            "$setOnInsert": {
+                "username": username,
+                "created_at": int(time.time()),
+            },
+        },
+        upsert=True,
+    )
+    return True
 
 
 def require_auth(f):
