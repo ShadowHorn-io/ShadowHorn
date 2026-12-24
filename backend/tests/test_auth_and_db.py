@@ -104,6 +104,41 @@ class TestAuthHardening(unittest.TestCase):
         self.assertEqual(len(secret), 64)
         fake_coll.insert_one.assert_called_once()
 
+    def test_initial_password_honors_env_and_falls_back(self):
+        with patch.dict(os.environ, {"SHADOWHORN_INIT_PASSWORD": "UniquePass#2026!"}):
+            self.assertEqual(auth.get_initial_password(), "UniquePass#2026!")
+
+        with patch.dict(os.environ, {"SHADOWHORN_INIT_PASSWORD": "   "}):
+            self.assertEqual(auth.get_initial_password(), auth.DEFAULT_PASSWORD)
+
+    def test_ensure_default_user_uses_env_password(self):
+        fake_coll = MagicMock()
+        fake_coll.count_documents.return_value = 0
+
+        with patch.dict(os.environ, {"SHADOWHORN_INIT_PASSWORD": "GenPass!987654"}):
+            with patch("auth.get_auth_collection", return_value=fake_coll):
+                auth.ensure_default_user()
+
+        fake_coll.insert_one.assert_called_once()
+        inserted = fake_coll.insert_one.call_args[0][0]
+        self.assertEqual(inserted["username"], auth.DEFAULT_USERNAME)
+        self.assertTrue(inserted["must_change_password"])
+        self.assertTrue(auth.verify_password("GenPass!987654", inserted["password"]))
+
+    def test_reset_user_password_upserts_and_validates(self):
+        fake_coll = MagicMock()
+        with patch("auth.get_auth_collection", return_value=fake_coll):
+            self.assertTrue(auth.reset_user_password("shadowhorn", "NewPass!123456", must_change=True))
+
+        fake_coll.update_one.assert_called_once()
+        query, update = fake_coll.update_one.call_args[0]
+        self.assertEqual(query, {"username": "shadowhorn"})
+        self.assertTrue(auth.verify_password("NewPass!123456", update["$set"]["password"]))
+        self.assertTrue(update["$set"]["must_change_password"])
+
+        with self.assertRaises(ValueError):
+            auth.reset_user_password("shadowhorn", "short")
+
 
 if __name__ == "__main__":
     unittest.main()

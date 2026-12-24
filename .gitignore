@@ -38,3 +38,10 @@ dist-ssr
 
 # Docker
 mongo_data/
+
+# CLI binaries
+cli/dist/
+/cli/shadowhorn
+/cli/shadowhorn.exe
+/shadowhorn
+/shadowhorn.exe
