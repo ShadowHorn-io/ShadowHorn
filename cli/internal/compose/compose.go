@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -38,12 +39,14 @@ type HealthResponse struct {
 	Database string `json:"database"`
 }
 
-// Client wraps Docker and Docker Compose v2 operations for ShadowHorn.
+// Client wraps Docker and Docker Compose operations for ShadowHorn.
 type Client struct {
-	HomeDir string
-	Stdout  io.Writer
-	Stderr  io.Writer
-	Stdin   io.Reader
+	HomeDir       string
+	Stdout        io.Writer
+	Stderr        io.Writer
+	Stdin         io.Reader
+	useSudo       bool
+	useStandalone bool // true when falling back to standalone `docker-compose`
 }
 
 // NewClient constructs a Compose client rooted at homeDir.
@@ -53,6 +56,14 @@ func NewClient(homeDir string, in io.Reader, out, errOut io.Writer) *Client {
 		Stdin:   in,
 		Stdout:  out,
 		Stderr:  errOut,
+	}
+}
+
+// EnableSudoFallback instructs the client to run Docker/Compose commands via
+// `sudo -E` on Linux (useful in the current shell immediately after `usermod -aG docker`).
+func (c *Client) EnableSudoFallback() {
+	if runtime.GOOS == "linux" && os.Geteuid() != 0 && hasCmd("sudo") {
+		c.useSudo = true
 	}
 }
 
@@ -77,40 +88,79 @@ func (c *Client) CheckDockerCLI(ctx context.Context) (string, error) {
 	return strings.TrimSpace(out), nil
 }
 
-// CheckDockerDaemon verifies the Docker engine is running and reachable.
+// CheckDockerDaemon verifies the Docker engine is running and reachable,
+// distinguishing permission errors from a stopped daemon.
 func (c *Client) CheckDockerDaemon(ctx context.Context) error {
-	if _, err := c.capture(ctx, "", "docker", "info", "--format", "{{.ServerVersion}}"); err != nil {
-		return errors.New("docker daemon is not running (start Docker Desktop or `sudo systemctl start docker`)")
+	out, err := c.captureDocker(ctx, "", "info", "--format", "{{.ServerVersion}}")
+	if err == nil {
+		return nil
 	}
-	return nil
+	lower := strings.ToLower(out)
+	if strings.Contains(lower, "permission denied") || strings.Contains(lower, "got permission denied") {
+		return ErrDockerPermissionDenied
+	}
+	return ErrDockerDaemonStopped
 }
 
-// CheckComposeV2 verifies `docker compose` (v2 plugin) is available.
+// CheckComposeV2 verifies `docker compose` (v2 plugin) or standalone
+// `docker-compose` is available.
 func (c *Client) CheckComposeV2(ctx context.Context) (string, error) {
-	out, err := c.capture(ctx, "", "docker", "compose", "version", "--short")
-	if err != nil {
-		return "", errors.New("docker compose v2 is not available (install Docker Compose plugin v2+)")
+	if out, err := c.captureDocker(ctx, "", "compose", "version", "--short"); err == nil {
+		c.useStandalone = false
+		return strings.TrimSpace(out), nil
 	}
-	return strings.TrimSpace(out), nil
+	if hasCmd("docker-compose") {
+		if out, err := c.capture(ctx, "", "docker-compose", "version", "--short"); err == nil {
+			c.useStandalone = true
+			return strings.TrimSpace(out) + " (standalone)", nil
+		}
+		if out, err := c.capture(ctx, "", "docker-compose", "--version"); err == nil {
+			c.useStandalone = true
+			return strings.TrimSpace(out), nil
+		}
+	}
+	return "", errors.New("docker compose v2 is not available (install Docker Compose plugin v2+)")
 }
 
-// baseArgs returns the common `docker compose` arguments for either pre-built
-// GHCR mode or local source-repo build mode.
-func (c *Client) baseArgs(cfg *config.Config, useSource bool) ([]string, string, error) {
+// composeCmd builds the binary and argument list for either `docker compose`
+// (preferred) or standalone `docker-compose`, honoring sudo fallback on Linux.
+func (c *Client) composeCmd(cfg *config.Config, useSource bool, extra ...string) (string, []string, string, error) {
 	envFile := c.dockerPath(config.EnvPath(c.HomeDir))
+	var composeFile, workDir string
 	if useSource && cfg.SourceDir != "" {
-		composeFile := filepath.Join(cfg.SourceDir, "docker-compose.yml")
+		composeFile = filepath.Join(cfg.SourceDir, "docker-compose.yml")
 		if _, err := os.Stat(composeFile); err != nil {
-			return nil, "", fmt.Errorf("source compose file not found at %s: %w", composeFile, err)
+			return "", nil, "", fmt.Errorf("source compose file not found at %s: %w", composeFile, err)
 		}
-		return []string{"compose", "-p", ProjectName, "-f", c.dockerPath(composeFile), "--env-file", envFile}, cfg.SourceDir, nil
+		workDir = cfg.SourceDir
+	} else {
+		var err error
+		composeFile, err = c.EnsureComposeFile()
+		if err != nil {
+			return "", nil, "", err
+		}
+		workDir = c.HomeDir
 	}
 
-	composeFile, err := c.EnsureComposeFile()
-	if err != nil {
-		return nil, "", err
+	common := []string{"-p", ProjectName, "-f", c.dockerPath(composeFile), "--env-file", envFile}
+	common = append(common, extra...)
+
+	var bin string
+	var args []string
+	if c.useStandalone {
+		bin = "docker-compose"
+		args = common
+	} else {
+		bin = "docker"
+		args = append([]string{"compose"}, common...)
 	}
-	return []string{"compose", "-p", ProjectName, "-f", c.dockerPath(composeFile), "--env-file", envFile}, c.HomeDir, nil
+
+	if c.useSudo {
+		// Pass -E so HOME (and ~/.docker/cli-plugins) is preserved under sudo.
+		args = append([]string{"-E", bin}, args...)
+		bin = "sudo"
+	}
+	return bin, args, workDir, nil
 }
 
 // dockerPath translates Linux paths to Windows paths when running inside WSL
@@ -143,80 +193,77 @@ func (c *Client) dockerPath(p string) string {
 
 // Pull fetches the latest pre-built images.
 func (c *Client) Pull(ctx context.Context, cfg *config.Config) error {
-	args, workDir, err := c.baseArgs(cfg, false)
+	bin, args, workDir, err := c.composeCmd(cfg, false, "pull")
 	if err != nil {
 		return err
 	}
-	args = append(args, "pull")
-	return c.stream(ctx, workDir, "docker", args...)
+	return c.stream(ctx, workDir, bin, args...)
 }
 
 // Up starts the ShadowHorn stack in detached mode.
 func (c *Client) Up(ctx context.Context, cfg *config.Config, build bool) error {
 	useSource := build && cfg.SourceDir != ""
-	args, workDir, err := c.baseArgs(cfg, useSource)
+	extra := []string{"up", "-d"}
+	if useSource {
+		extra = append(extra, "--build")
+	}
+	bin, args, workDir, err := c.composeCmd(cfg, useSource, extra...)
 	if err != nil {
 		return err
 	}
-	args = append(args, "up", "-d")
-	if useSource {
-		args = append(args, "--build")
-	}
-	return c.stream(ctx, workDir, "docker", args...)
+	return c.stream(ctx, workDir, bin, args...)
 }
 
 // Down stops the ShadowHorn stack. When wipeVolumes is true, MongoDB and OSINT
 // volumes are also removed.
 func (c *Client) Down(ctx context.Context, cfg *config.Config, wipeVolumes bool) error {
 	useSource := cfg.SourceDir != ""
-	args, workDir, err := c.baseArgs(cfg, useSource)
+	extra := []string{"down", "--remove-orphans"}
+	if wipeVolumes {
+		extra = append(extra, "-v")
+	}
+	bin, args, workDir, err := c.composeCmd(cfg, useSource, extra...)
 	if err != nil {
 		return err
 	}
-	args = append(args, "down", "--remove-orphans")
-	if wipeVolumes {
-		args = append(args, "-v")
-	}
-	return c.stream(ctx, workDir, "docker", args...)
+	return c.stream(ctx, workDir, bin, args...)
 }
 
 // Restart restarts all services in the stack.
 func (c *Client) Restart(ctx context.Context, cfg *config.Config) error {
 	useSource := cfg.SourceDir != ""
-	args, workDir, err := c.baseArgs(cfg, useSource)
+	bin, args, workDir, err := c.composeCmd(cfg, useSource, "restart")
 	if err != nil {
 		return err
 	}
-	args = append(args, "restart")
-	return c.stream(ctx, workDir, "docker", args...)
+	return c.stream(ctx, workDir, bin, args...)
 }
 
 // Logs streams or prints logs for all services or one specific service.
 func (c *Client) Logs(ctx context.Context, cfg *config.Config, service string, follow bool, tail int) error {
 	useSource := cfg.SourceDir != ""
-	args, workDir, err := c.baseArgs(cfg, useSource)
+	extra := []string{"logs", fmt.Sprintf("--tail=%d", tail)}
+	if follow {
+		extra = append(extra, "-f")
+	}
+	if service != "" {
+		extra = append(extra, service)
+	}
+	bin, args, workDir, err := c.composeCmd(cfg, useSource, extra...)
 	if err != nil {
 		return err
 	}
-	args = append(args, "logs", fmt.Sprintf("--tail=%d", tail))
-	if follow {
-		args = append(args, "-f")
-	}
-	if service != "" {
-		args = append(args, service)
-	}
-	return c.stream(ctx, workDir, "docker", args...)
+	return c.stream(ctx, workDir, bin, args...)
 }
 
 // Ps returns the live container status list for the ShadowHorn compose project.
 func (c *Client) Ps(ctx context.Context, cfg *config.Config) ([]ServiceStatus, error) {
 	useSource := cfg.SourceDir != ""
-	args, workDir, err := c.baseArgs(cfg, useSource)
+	bin, args, workDir, err := c.composeCmd(cfg, useSource, "ps", "--all", "--format", "json")
 	if err != nil {
 		return nil, err
 	}
-	args = append(args, "ps", "--all", "--format", "json")
-	raw, err := c.capture(ctx, workDir, "docker", args...)
+	raw, err := c.capture(ctx, workDir, bin, args...)
 	if err != nil {
 		if detail := strings.TrimSpace(raw); detail != "" {
 			return nil, fmt.Errorf("%w: %s", err, detail)
@@ -258,11 +305,7 @@ func ParsePsJSON(raw string) ([]ServiceStatus, error) {
 // backend container using environment variables (never interpolating secrets into code).
 func (c *Client) ResetPasswordInBackend(ctx context.Context, cfg *config.Config, username, newPassword string) error {
 	useSource := cfg.SourceDir != ""
-	args, workDir, err := c.baseArgs(cfg, useSource)
-	if err != nil {
-		return err
-	}
-	args = append(args,
+	bin, args, workDir, err := c.composeCmd(cfg, useSource,
 		"exec", "-T",
 		"-e", "SH_RESET_USER="+username,
 		"-e", "SH_RESET_PASS="+newPassword,
@@ -270,7 +313,10 @@ func (c *Client) ResetPasswordInBackend(ctx context.Context, cfg *config.Config,
 		"python", "-c",
 		"import os, auth; auth.reset_user_password(os.environ['SH_RESET_USER'], os.environ['SH_RESET_PASS'], must_change=True)",
 	)
-	if out, err := c.capture(ctx, workDir, "docker", args...); err != nil {
+	if err != nil {
+		return err
+	}
+	if out, err := c.capture(ctx, workDir, bin, args...); err != nil {
 		if strings.TrimSpace(out) != "" {
 			return fmt.Errorf("reset password in backend: %w (%s)", err, strings.TrimSpace(out))
 		}
@@ -325,6 +371,14 @@ func WaitForHealthy(ctx context.Context, healthURL string, timeout time.Duration
 		return nil, fmt.Errorf("timed out waiting for %s: %w", healthURL, lastErr)
 	}
 	return nil, fmt.Errorf("timed out waiting for %s", healthURL)
+}
+
+func (c *Client) captureDocker(ctx context.Context, workDir string, args ...string) (string, error) {
+	if c.useSudo {
+		all := append([]string{"-E", "docker"}, args...)
+		return c.capture(ctx, workDir, "sudo", all...)
+	}
+	return c.capture(ctx, workDir, "docker", args...)
 }
 
 func (c *Client) stream(ctx context.Context, workDir, name string, args ...string) error {

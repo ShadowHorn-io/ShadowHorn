@@ -81,3 +81,28 @@ func TestCheckHealth(t *testing.T) {
 		t.Fatal("expected error for 503 health response")
 	}
 }
+
+func TestComposePluginAssetName(t *testing.T) {
+	tests := []struct {
+		goos    string
+		goarch  string
+		want    string
+		wantErr bool
+	}{
+		{"linux", "amd64", "docker-compose-linux-x86_64", false},
+		{"linux", "arm64", "docker-compose-linux-aarch64", false},
+		{"darwin", "amd64", "docker-compose-darwin-x86_64", false},
+		{"darwin", "arm64", "docker-compose-darwin-aarch64", false},
+		{"windows", "amd64", "", true},
+		{"linux", "386", "", true},
+	}
+	for _, tt := range tests {
+		got, err := ComposePluginAssetName(tt.goos, tt.goarch)
+		if (err != nil) != tt.wantErr {
+			t.Fatalf("ComposePluginAssetName(%q,%q) err=%v, wantErr=%v", tt.goos, tt.goarch, err, tt.wantErr)
+		}
+		if got != tt.want {
+			t.Fatalf("ComposePluginAssetName(%q,%q) = %q, want %q", tt.goos, tt.goarch, got, tt.want)
+		}
+	}
+}
