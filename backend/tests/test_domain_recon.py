@@ -106,6 +106,22 @@ class TestDomainRecon(unittest.TestCase):
         self.assertEqual(len(wb["interesting"]), 2)
         self.assertEqual(len(wb["sample"]), 1)
 
+        rd_html = "<tr><td>api.example.com</td></tr><tr><td>dev.example.com</td></tr><tr><td>other.org</td></tr>"
+        self.assertEqual(dr.parse_rapiddns_subdomains(rd_html, "example.com"), ["api.example.com", "dev.example.com"])
+
+        cs = [{"dns_names": ["*.staging.example.com", "example.com", "portal.example.com"]}]
+        self.assertEqual(dr.parse_certspotter_subdomains(cs, "example.com"), ["portal.example.com", "staging.example.com"])
+
+        us = dr.parse_urlscan_results({
+            "results": [
+                {"page": {"domain": "app.example.com", "ip": "1.1.1.1", "url": "https://app.example.com/api/v1/health", "status": "200"}},
+                {"page": {"domain": "app.example.com", "ip": "127.0.0.1", "url": "https://app.example.com/", "status": "200"}},
+            ]
+        }, "example.com")
+        self.assertEqual(us["subdomains"], ["app.example.com"])
+        self.assertEqual(us["ips"], ["1.1.1.1"])
+        self.assertEqual(len(us["endpoints"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

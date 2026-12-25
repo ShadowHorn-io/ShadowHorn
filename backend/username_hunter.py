@@ -446,6 +446,28 @@ async def hunt_username_async(
         if av and av not in discovered_avatars:
             discovered_avatars.append(av)
 
+    # Bonus keyless email mining from GitHub public commit events if GitHub matched
+    if any(p.get("site") == "GitHub" for p in found_profiles):
+        try:
+            ev_url = f"https://api.github.com/users/{quote(clean_user, safe='-_.')}/events/public?per_page=15"
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3.5)) as ev_sess:
+                async with ev_sess.get(
+                    ev_url,
+                    headers={"User-Agent": "ShadowHorn-OSINT/1.2", "Accept": "application/vnd.github+json"},
+                ) as ev_resp:
+                    if ev_resp.status == 200:
+                        events = await ev_resp.json(content_type=None)
+                        if isinstance(events, list):
+                            for ev in events:
+                                if ev.get("type") != "PushEvent":
+                                    continue
+                                for c in (ev.get("payload") or {}).get("commits") or []:
+                                    em = ((c.get("author") or {}).get("email") or "").strip().lower()
+                                    if em and "@" in em and "noreply" not in em:
+                                        discovered_emails.add(em)
+        except Exception:
+            pass
+
     elapsed = round(time.perf_counter() - started, 2)
     high_conf = sum(1 for p in found_profiles if p.get("confidence") == "high")
 

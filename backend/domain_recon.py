@@ -253,6 +253,71 @@ def parse_hackertarget_subdomains(text: str, root_domain: str) -> list[str]:
     return sorted(subs)
 
 
+def parse_rapiddns_subdomains(html_text: str, root_domain: str) -> list[str]:
+    """Extract clean subdomains from RapidDNS HTML table cells."""
+    if not html_text:
+        return []
+    pattern = re.compile(r"<td>([a-zA-Z0-9._-]+\." + re.escape(root_domain) + r")</td>", re.IGNORECASE)
+    subs = {
+        m.group(1).strip().lower()
+        for m in pattern.finditer(html_text)
+        if is_valid_subdomain_of(m.group(1), root_domain)
+    }
+    return sorted(subs)
+
+
+def parse_certspotter_subdomains(entries: list[dict[str, Any]], root_domain: str) -> list[str]:
+    """Extract clean subdomains from CertSpotter CT issuance JSON."""
+    subs: set[str] = set()
+    for entry in entries or []:
+        if not isinstance(entry, dict):
+            continue
+        for name in entry.get("dns_names") or []:
+            c = str(name).strip().lower().lstrip("*.")
+            if is_valid_subdomain_of(c, root_domain):
+                subs.add(c)
+    return sorted(subs)
+
+
+def parse_urlscan_results(data: dict[str, Any], root_domain: str) -> dict[str, Any]:
+    """Extract subdomains, live/observed URLs, and public IPv4s from urlscan.io search JSON."""
+    subs: set[str] = set()
+    ips: set[str] = set()
+    endpoints: list[dict[str, str]] = []
+    seen_urls: set[str] = set()
+
+    for item in (data.get("results") or [])[:40]:
+        if not isinstance(item, dict):
+            continue
+        page = item.get("page") or {}
+        task = item.get("task") or {}
+        host = str(page.get("domain") or task.get("domain") or "").strip().lower()
+        if is_valid_subdomain_of(host, root_domain):
+            subs.add(host)
+        ip_str = str(page.get("ip") or "").strip()
+        if ip_str:
+            try:
+                ip_obj = ipaddress.ip_address(ip_str)
+                if ip_obj.version == 4 and ip_obj.is_global:
+                    ips.add(str(ip_obj))
+            except ValueError:
+                pass
+        url = str(page.get("url") or task.get("url") or "").strip()
+        if url and url.startswith(("http://", "https://")) and url not in seen_urls:
+            seen_urls.add(url)
+            endpoints.append({
+                "url": url[:220],
+                "status": str(page.get("status") or ""),
+                "mime": str(page.get("mimeType") or ""),
+            })
+
+    return {
+        "subdomains": sorted(subs),
+        "ips": sorted(ips),
+        "endpoints": endpoints[:25],
+    }
+
+
 def classify_interesting_wayback_urls(rows: list[list[str]], limit: int = 30) -> dict[str, Any]:
     """Split Wayback CDX rows into interesting high-value endpoints and general sample URLs."""
     interesting: list[dict[str, str]] = []
@@ -450,7 +515,7 @@ async def discover_subdomains_crtsh(session: aiohttp.ClientSession, domain: str)
     subs: set[str] = set()
     issuers: set[str] = set()
     try:
-        async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=10)) as resp:
+        async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=5.5)) as resp:
             if resp.status != 200:
                 return subs, issuers
             raw = await resp.json(content_type=None)
@@ -476,7 +541,7 @@ async def discover_subdomains_crtsh(session: aiohttp.ClientSession, domain: str)
 async def discover_subdomains_hackertarget(session: aiohttp.ClientSession, domain: str) -> set[str]:
     url = f"https://api.hackertarget.com/hostsearch/?q={quote(domain)}"
     try:
-        async with session.get(url, headers={"User-Agent": USER_AGENT}, timeout=aiohttp.ClientTimeout(total=6)) as resp:
+        async with session.get(url, headers={"User-Agent": USER_AGENT}, timeout=aiohttp.ClientTimeout(total=5)) as resp:
             if resp.status != 200:
                 return set()
             text = await resp.text()
@@ -485,45 +550,77 @@ async def discover_subdomains_hackertarget(session: aiohttp.ClientSession, domai
         return set()
 
 
-async def discover_subdomains_otx(session: aiohttp.ClientSession, domain: str) -> set[str]:
-    url = f"https://otx.alienvault.com/api/v1/indicators/domain/{quote(domain)}/passive_dns"
-    subs: set[str] = set()
+async def discover_subdomains_rapiddns(session: aiohttp.ClientSession, domain: str) -> set[str]:
+    url = f"https://rapiddns.io/subdomain/{quote(domain)}?full=1"
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "text/html,*/*",
+    }
     try:
-        async with session.get(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}, timeout=aiohttp.ClientTimeout(total=6)) as resp:
+        async with session.get(url, headers=headers, timeout=aiohttp.ClientTimeout(total=5.5)) as resp:
             if resp.status != 200:
-                return subs
-            data = await resp.json(content_type=None)
-            for rec in (data.get("passive_dns") or []):
-                host = str(rec.get("hostname") or "").strip().lower()
-                if is_valid_subdomain_of(host, domain):
-                    subs.add(host)
+                return set()
+            raw = await resp.content.read(250000)
+            return set(parse_rapiddns_subdomains(raw.decode("utf-8", errors="ignore"), domain))
     except Exception:
-        pass
-    return subs
+        return set()
 
 
-async def discover_subdomains_multi(session: aiohttp.ClientSession, domain: str) -> dict[str, Any]:
-    """Combine passive subdomains from crt.sh, HackerTarget, and AlienVault OTX concurrently."""
-    (crt_subs, issuers), ht_subs, otx_subs = await asyncio.gather(
+async def discover_subdomains_certspotter(session: aiohttp.ClientSession, domain: str) -> set[str]:
+    url = f"https://api.certspotter.com/v1/issuances?domain={quote(domain)}&include_subdomains=true&expand=dns_names"
+    try:
+        async with session.get(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}, timeout=aiohttp.ClientTimeout(total=5)) as resp:
+            if resp.status != 200:
+                return set()
+            data = await resp.json(content_type=None)
+            return set(parse_certspotter_subdomains(data if isinstance(data, list) else [], domain))
+    except Exception:
+        return set()
+
+
+async def probe_urlscan(session: aiohttp.ClientSession, domain: str) -> dict[str, Any]:
+    """Query urlscan.io public search API (keyless, ~1.2s) for subdomains, URLs, and public IPs."""
+    url = f"https://urlscan.io/api/v1/search/?q={quote('domain:' + domain)}&size=35"
+    try:
+        async with session.get(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}, timeout=aiohttp.ClientTimeout(total=5)) as resp:
+            if resp.status != 200:
+                return {"subdomains": [], "ips": [], "endpoints": []}
+            data = await resp.json(content_type=None)
+            return parse_urlscan_results(data if isinstance(data, dict) else {}, domain)
+    except Exception:
+        return {"subdomains": [], "ips": [], "endpoints": []}
+
+
+async def discover_subdomains_multi(
+    session: aiohttp.ClientSession, domain: str, urlscan_subs: list[str] | None = None
+) -> dict[str, Any]:
+    """Combine passive subdomains from RapidDNS, CertSpotter, HackerTarget, crt.sh, and urlscan.io."""
+    (crt_subs, issuers), ht_subs, rd_subs, cs_subs = await asyncio.gather(
         discover_subdomains_crtsh(session, domain),
         discover_subdomains_hackertarget(session, domain),
-        discover_subdomains_otx(session, domain),
+        discover_subdomains_rapiddns(session, domain),
+        discover_subdomains_certspotter(session, domain),
     )
+    us_subs = set(urlscan_subs or [])
     sources_used = []
-    if crt_subs:
-        sources_used.append("crt.sh")
+    if rd_subs:
+        sources_used.append("rapiddns")
+    if cs_subs:
+        sources_used.append("certspotter")
     if ht_subs:
         sources_used.append("hackertarget")
-    if otx_subs:
-        sources_used.append("otx")
+    if crt_subs:
+        sources_used.append("crt.sh")
+    if us_subs:
+        sources_used.append("urlscan")
 
-    merged = sorted(crt_subs | ht_subs | otx_subs)
+    merged = sorted(crt_subs | ht_subs | rd_subs | cs_subs | us_subs)
     return {
         "count": len(merged),
         "subdomains": merged[:MAX_SUBDOMAINS],
         "truncated": len(merged) > MAX_SUBDOMAINS,
         "issuers": sorted(issuers)[:15],
-        "sources": sources_used or ["crt.sh", "hackertarget", "otx"],
+        "sources": sources_used,
     }
 
 
@@ -673,7 +770,8 @@ async def _probe_single_web_host(
                     url,
                     headers=headers,
                     allow_redirects=True,
-                    timeout=aiohttp.ClientTimeout(total=4.5, connect=2.5),
+                    ssl=False,
+                    timeout=aiohttp.ClientTimeout(total=4.0, connect=2.2),
                 ) as resp:
                     raw_bytes = await resp.content.read(MAX_BODY_BYTES)
                     body = raw_bytes.decode("utf-8", errors="ignore")
@@ -798,7 +896,7 @@ async def probe_wayback_endpoints(session: aiohttp.ClientSession, domain: str) -
         "&output=json&fl=original,statuscode,mimetype&collapse=urlkey&limit=60&filter=statuscode:200"
     )
     try:
-        async with session.get(url, headers={"User-Agent": USER_AGENT}, timeout=aiohttp.ClientTimeout(total=7)) as resp:
+        async with session.get(url, headers={"User-Agent": USER_AGENT}, timeout=aiohttp.ClientTimeout(total=4.5)) as resp:
             if resp.status != 200:
                 return {"total_seen": 0, "interesting": [], "sample": []}
             rows = await resp.json(content_type=None)
@@ -816,17 +914,66 @@ async def recon_target_async(target: str, timeout: float = 18.0) -> dict[str, An
 
     client_timeout = aiohttp.ClientTimeout(total=timeout, connect=5.0)
     async with aiohttp.ClientSession(timeout=client_timeout) as session:
+        urlscan_info: dict[str, Any] = {"subdomains": [], "ips": [], "endpoints": []}
         if target_type == "domain":
-            dns_info, ct_info, rdap_info, tls_info, http_info, disclosures, wayback_info = await asyncio.gather(
+            dns_info, ct_info, urlscan_info, rdap_info, tls_info, http_info, disclosures, wayback_info = await asyncio.gather(
                 enumerate_dns(session, clean_target),
                 discover_subdomains_multi(session, clean_target),
+                probe_urlscan(session, clean_target),
                 probe_rdap(session, clean_target, "domain"),
                 asyncio.to_thread(inspect_tls_sync, clean_target),
                 probe_http_headers(session, clean_target),
                 probe_web_disclosures(session, clean_target),
                 probe_wayback_endpoints(session, clean_target),
             )
-            ips_to_enrich = (dns_info.get("ipv4") or [])[:MAX_INTERNETDB_IPS]
+            if urlscan_info.get("subdomains"):
+                merged_subs = sorted(set(ct_info.get("subdomains") or []) | set(urlscan_info["subdomains"]))
+                ct_info["subdomains"] = merged_subs[:MAX_SUBDOMAINS]
+                ct_info["count"] = max(ct_info.get("count", 0), len(merged_subs))
+                if "urlscan" not in (ct_info.get("sources") or []):
+                    ct_info.setdefault("sources", []).append("urlscan")
+            ips_to_enrich = list(dns_info.get("ipv4") or [])[:MAX_INTERNETDB_IPS]
+
+            # Fallback when apex has no A record (e.g. gov.in or bare corporate zones):
+            # resolve www.<domain> / top subdomains or use verified public IPs from urlscan.io
+            if not ips_to_enrich:
+                cand_hosts = [f"www.{clean_target}"] + (ct_info.get("subdomains") or [])[:4]
+                fallback_res = await asyncio.gather(*(_doh_query(session, h, "A") for h in cand_hosts))
+                fallback_ips: list[str] = []
+                for vals, _ in fallback_res:
+                    for cand in vals:
+                        try:
+                            ip_obj = ipaddress.ip_address(cand)
+                            if ip_obj.version == 4 and ip_obj.is_global and str(ip_obj) not in fallback_ips:
+                                fallback_ips.append(str(ip_obj))
+                        except ValueError:
+                            continue
+                for uip in urlscan_info.get("ips") or []:
+                    if uip not in fallback_ips:
+                        fallback_ips.append(uip)
+                ips_to_enrich = fallback_ips[:MAX_INTERNETDB_IPS]
+                if ips_to_enrich:
+                    dns_info["ipv4"] = ips_to_enrich
+                    dns_info["fallback_resolved"] = True
+
+            # Merge urlscan observed endpoints into wayback/endpoints summary
+            if urlscan_info.get("endpoints"):
+                seen_ep = {e["url"] for e in (wayback_info.get("interesting") or []) + (wayback_info.get("sample") or [])}
+                extra_int = list(wayback_info.get("interesting") or [])
+                extra_smp = list(wayback_info.get("sample") or [])
+                for ep in urlscan_info["endpoints"]:
+                    if ep["url"] in seen_ep:
+                        continue
+                    seen_ep.add(ep["url"])
+                    if INTERESTING_PATH_RE.search(urlparse(ep["url"]).path or ""):
+                        extra_int.append(ep)
+                    elif len(extra_smp) < 15:
+                        extra_smp.append(ep)
+                wayback_info = {
+                    "total_seen": max(wayback_info.get("total_seen", 0), len(seen_ep)),
+                    "interesting": extra_int[:30],
+                    "sample": extra_smp[:15],
+                }
         else:
             dns_info = {
                 "records": {},
