@@ -26,6 +26,7 @@ from profile_osint import ProfileOSINT
 from duckduckgo_collector import collect_osint_sync
 from username_hunter import hunt_username_async, get_catalog_summary
 from email_osint import analyze_email_async
+from domain_recon import recon_target_async, normalize_target
 
 # -----------------------------
 # AI Correlation Module
@@ -79,6 +80,7 @@ data_db = client["data_db"]
 collections = {
     "Username Hunter": data_db["username_hunter"],
     "Email Intel": data_db["email_intel"],
+    "Domain Recon": data_db["domain_recon"],
     "GitHub": data_db["github"],
     "Twitter": data_db["twitter"],
     "Reddit": data_db["reddit"],
@@ -128,6 +130,8 @@ PLATFORM_ALIASES = {
     "hunter": "Username Hunter",
     "emailintel": "Email Intel",
     "email": "Email Intel",
+    "domainrecon": "Domain Recon",
+    "domain": "Domain Recon",
 }
 
 def parse_username_query(username_input: str) -> dict:
@@ -222,7 +226,7 @@ def save_platform_json(identifier, platform, data):
 # -----------------------------
 # Async OSINT Collector
 # -----------------------------
-async def collect_async(username, full_name, keyword, selected_platforms, api_keys, mode="fast", prompt=None, platform_usernames=None, email=""):
+async def collect_async(username, full_name, keyword, selected_platforms, api_keys, mode="fast", prompt=None, platform_usernames=None, email="", domain=""):
     """
     Collect OSINT data from multiple platforms.
     
@@ -284,6 +288,21 @@ async def collect_async(username, full_name, keyword, selected_platforms, api_ke
             except Exception as e:
                 results["Email Intel"] = {"error": str(e)}
         tasks.append(email_task())
+
+    # Domain Recon (DNS DoH, crt.sh subdomains, RDAP, Shodan InternetDB, TLS, HTTP headers)
+    recon_input = (domain or "").strip()
+    if not recon_input and target_email:
+        email_dom = target_email.rsplit("@", 1)[-1].lower()
+        # Only auto-recon custom/organization domains from email (skip generic consumer webmail)
+        if email_dom not in {"gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "live.com", "yahoo.com", "icloud.com", "proton.me", "protonmail.com"}:
+            recon_input = email_dom
+    if recon_input and ("Domain Recon" in selected_platforms or not selected_platforms):
+        async def domain_task(tgt=recon_input):
+            try:
+                results["Domain Recon"] = await recon_target_async(tgt)
+            except Exception as e:
+                results["Domain Recon"] = {"error": str(e)}
+        tasks.append(domain_task())
 
     # GitHub (works keyless via public API; uses token when configured for higher limits)
     gh_user = get_username_for("GitHub")
@@ -377,6 +396,7 @@ def collect_profile_route():
 
     username_input = data.get("username", "").strip()
     email = data.get("email", "").strip()
+    domain = data.get("domain", "").strip()
     full_name = data.get("fullname", "").strip()
     keyword = data.get("keyword", "").strip()
     selected_platforms = data.get("platforms", [])
@@ -397,10 +417,10 @@ def collect_profile_route():
         if isinstance(username, list):
             username = username[0] if username else ""
     
-    identifier = email or username or full_name
+    identifier = email or domain or username or full_name
 
     if not identifier and not platform_usernames:
-        return jsonify({"error": "Provide at least username, email, or fullname"}), 400
+        return jsonify({"error": "Provide at least username, email, domain, or fullname"}), 400
     
     if not identifier and platform_usernames:
         identifier = "_".join([f"{k}_{v}" if isinstance(v, str) else f"{k}_{v[0]}" 
@@ -419,6 +439,7 @@ def collect_profile_route():
             prompt=prompt,
             platform_usernames=platform_usernames,
             email=email,
+            domain=domain,
         )
     )
 
@@ -1815,6 +1836,42 @@ def osint_email_intel():
         )
     except Exception as e:
         print(f"MongoDB save error for Email Intel: {e}")
+
+    return jsonify({"status": "success", "result": report}), 200
+
+
+@app.route("/api/osint/domain-recon", methods=["POST"])
+@require_auth
+def osint_domain_recon():
+    """Run keyless domain & infrastructure recon (DNS, crt.sh, RDAP, InternetDB, TLS, headers)."""
+    data = request.get_json() or {}
+    target = (data.get("target") or data.get("domain") or "").strip()
+    if not target:
+        return jsonify({"error": "target domain or IP is required"}), 400
+    try:
+        normalize_target(target)
+        report = asyncio.run(recon_target_async(target))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"error": f"Domain recon failed: {exc}"}), 500
+
+    ident = sanitize_identifier(report["target"])
+    save_platform_json(ident, "Domain Recon", report)
+    try:
+        collections["Domain Recon"].update_one(
+            {"identifier": ident},
+            {
+                "$set": {
+                    "identifier": ident,
+                    "collected_at": datetime.datetime.utcnow(),
+                    "data": report,
+                }
+            },
+            upsert=True,
+        )
+    except Exception as e:
+        print(f"MongoDB save error for Domain Recon: {e}")
 
     return jsonify({"status": "success", "result": report}), 200
 

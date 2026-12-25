@@ -11,6 +11,7 @@ import { authFetch } from "../utils/auth";
 const platforms = [
   "Username Hunter",
   "Email Intel",
+  "Domain Recon",
   "GitHub",
   "Reddit",
   "StackOverflow",
@@ -24,7 +25,7 @@ const platforms = [
 
 const DataCollection = () => {
   const [tab, setTab] = useState("complete");
-  const [formData, setFormData] = useState({ username: "", email: "", fullname: "", keyword: "" });
+  const [formData, setFormData] = useState({ username: "", email: "", domain: "", fullname: "", keyword: "" });
   const [selectedPlatforms, setSelectedPlatforms] = useState(Object.fromEntries(platforms.map(p => [p, false])));
   const [submittedData, setSubmittedData] = useState([]);
   const [outputs, setOutputs] = useState(Array(platforms.length).fill("Waiting..."));
@@ -44,6 +45,7 @@ const DataCollection = () => {
   const [lastSavedIdent, setLastSavedIdent] = useState("");
   const [hunterResult, setHunterResult] = useState(null);
   const [emailIntelResult, setEmailIntelResult] = useState(null);
+  const [domainReconResult, setDomainReconResult] = useState(null);
   const [hunterCategory, setHunterCategory] = useState("All");
 
   // Input change
@@ -81,7 +83,7 @@ const DataCollection = () => {
     setSubmittedData([{ ...filteredData, platforms: selected }]);
     // Persist last identifier (username preferred, then email, then fullname)
     try {
-      const ident = filteredData.username || filteredData.email || filteredData.fullname || "";
+      const ident = filteredData.username || filteredData.email || filteredData.domain || filteredData.fullname || "";
       if (ident) {
         localStorage.setItem("last_identifier", ident);
         // store collected_profiles as object mapping ident->timestamp
@@ -97,7 +99,7 @@ const DataCollection = () => {
     } catch (err) {
       // ignore storage errors
     }
-    setFormData({ username: "", email: "", fullname: "", keyword: "" });
+    setFormData({ username: "", email: "", domain: "", fullname: "", keyword: "" });
     setSelectedPlatforms(Object.fromEntries(platforms.map(p => [p, false])));
     setMessage("Data saved successfully!");
     setMessageType("success");
@@ -209,6 +211,9 @@ const DataCollection = () => {
           }
           if (platform === "Email Intel" && !platformData.error) {
             setEmailIntelResult(platformData);
+          }
+          if (platform === "Domain Recon" && !platformData.error) {
+            setDomainReconResult(platformData);
           }
         }
         setOutputs([...newOutputs]);
@@ -336,17 +341,22 @@ const DataCollection = () => {
                 </div>
               )}
 
-              {["username", "email", "fullname", "keyword"].map(field => (
+              {["username", "email", "domain", "fullname", "keyword"].map(field => (
                 <div key={field}>
                   <label
                     className={`block text-sm capitalize mb-1 ${
                       isDark ? "text-gray-300" : "text-gray-800"
                     }`}
                   >
-                    {field}
+                    {field === "domain" ? "Domain / IP" : field}
                     {field === "username" && (
                       <span className="text-gray-500 text-xs ml-2 font-normal">
                         (single or query: github=user1;snapchat=user2;twitter=user3)
+                      </span>
+                    )}
+                    {field === "domain" && (
+                      <span className="text-gray-500 text-xs ml-2 font-normal">
+                        (for keyless DNS, crt.sh subdomains, RDAP, Shodan InternetDB &amp; TLS recon)
                       </span>
                     )}
                   </label>
@@ -354,8 +364,10 @@ const DataCollection = () => {
                     type="text"
                     name={field}
                     placeholder={
-                      field === "username" 
-                        ? "Enter username or query (e.g., github=user1;snapchat=user2)" 
+                      field === "username"
+                        ? "Enter username or query (e.g., github=user1;snapchat=user2)"
+                        : field === "domain"
+                        ? "Enter domain, URL, or public IP (e.g., example.com)"
                         : `Enter ${field}`
                     }
                     value={formData[field]}
@@ -410,8 +422,8 @@ const DataCollection = () => {
           )}
         </div>
 
-        {/* Structured Recon Highlights (Username Hunter + Email Intel) */}
-        {(hunterResult || emailIntelResult) && (
+        {/* Structured Recon Highlights (Username Hunter + Email Intel + Domain Recon) */}
+        {(hunterResult || emailIntelResult || domainReconResult) && (
           <div className="space-y-4 mb-6">
             {hunterResult && (
               <div className={`glass-card backdrop-blur-xl rounded-2xl p-5 border ${isDark ? "bg-white/5 border-white/10" : "bg-white border-gray-200"}`}>
@@ -533,6 +545,62 @@ const DataCollection = () => {
                       {emailIntelResult.breaches?.breach_count > 0
                         ? emailIntelResult.breaches.breaches.slice(0, 6).map((b) => b.name).join(", ")
                         : "No breaches reported"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {domainReconResult && (
+              <div className={`glass-card backdrop-blur-xl rounded-2xl p-5 border ${isDark ? "bg-white/5 border-white/10" : "bg-white border-gray-200"}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div>
+                    <h3 className="text-lg font-bold">
+                      Domain &amp; Infrastructure Recon &mdash; <span className="text-blue-400">{domainReconResult.target}</span>
+                    </h3>
+                    <p className={`text-xs ${isDark ? "text-gray-400" : "text-gray-600"}`}>
+                      IPs: <strong>{(domainReconResult.summary?.resolved_ips || []).slice(0, 4).join(", ") || "None"}</strong> &bull;
+                      Subdomains: <strong>{domainReconResult.summary?.subdomains_count || 0}</strong> &bull;
+                      Open Ports: <strong>{(domainReconResult.summary?.open_ports || []).join(", ") || "None"}</strong> &bull;
+                      Finished in {domainReconResult.elapsed_seconds}s
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className={`px-3 py-1 rounded-full text-xs font-bold ${
+                      ["A", "B"].includes(domainReconResult.summary?.http_security_grade)
+                        ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                        : domainReconResult.summary?.http_security_grade === "C"
+                        ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                        : "bg-red-500/20 text-red-300 border border-red-500/40"
+                    }`}>
+                      HTTP Headers: {domainReconResult.summary?.http_security_grade || "N/A"}
+                    </span>
+                    {domainReconResult.summary?.cves?.length > 0 && (
+                      <span className="px-3 py-1 rounded-full text-xs font-bold bg-red-500/20 text-red-300 border border-red-500/40">
+                        {domainReconResult.summary.cves.length} CVE(s)
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  <div className={`p-3 rounded-xl border ${isDark ? "bg-black/30 border-white/10" : "bg-gray-50 border-gray-200"}`}>
+                    <p className="font-semibold mb-1">RDAP &amp; TLS</p>
+                    <p>Registrar: {domainReconResult.rdap?.registrar || domainReconResult.rdap?.name || "N/A"}</p>
+                    <p>TLS Issuer: {domainReconResult.tls?.issuer_org || "N/A"} {domainReconResult.tls?.days_remaining != null ? `(${domainReconResult.tls.days_remaining}d left)` : ""}</p>
+                    <p>DNSSEC: {domainReconResult.summary?.dnssec ? "Enabled" : "Not validated"}</p>
+                  </div>
+                  <div className={`p-3 rounded-xl border ${isDark ? "bg-black/30 border-white/10" : "bg-gray-50 border-gray-200"}`}>
+                    <p className="font-semibold mb-1">Shodan InternetDB (Keyless)</p>
+                    <p>Ports: {(domainReconResult.summary?.open_ports || []).join(", ") || "None exposed"}</p>
+                    <p>Tags: {(domainReconResult.summary?.tags || []).join(", ") || "None"}</p>
+                    {domainReconResult.summary?.cves?.length > 0 && (
+                      <p className="text-red-300 mt-1">CVEs: {domainReconResult.summary.cves.slice(0, 6).join(", ")}</p>
+                    )}
+                  </div>
+                  <div className={`p-3 rounded-xl border ${isDark ? "bg-black/30 border-white/10" : "bg-gray-50 border-gray-200"}`}>
+                    <p className="font-semibold mb-1">CT Subdomains ({domainReconResult.summary?.subdomains_count || 0})</p>
+                    <p className="break-all">
+                      {(domainReconResult.subdomains?.subdomains || []).slice(0, 8).join(", ") || "None discovered"}
                     </p>
                   </div>
                 </div>
