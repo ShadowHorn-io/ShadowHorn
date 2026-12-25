@@ -840,6 +840,14 @@ const IntelligenceAnalysis = () => {
                       {IOC_TYPES[result.ioc_type]?.label || result.ioc_type}
                       {result.cached && " (cached)"}
                     </p>
+                    <button
+                      onClick={() => navigate(`/node-visualization?seed=${encodeURIComponent(result.ioc)}`)}
+                      className={`mt-4 w-full h-8 rounded-md text-[12px] font-medium transition cursor-pointer ${
+                        isDark ? "bg-zinc-100 text-zinc-950 hover:bg-white" : "bg-zinc-900 text-white hover:bg-zinc-800"
+                      }`}
+                    >
+                      Open in Investigation Graph &rarr;
+                    </button>
                   </div>
 
                   {/* Score Breakdown */}

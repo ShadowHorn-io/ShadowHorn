@@ -671,6 +671,12 @@ const ReconSuite = () => {
                           ))}
                         </div>
                         <button
+                          onClick={() => navigate(`/node-visualization?recon=username&target=${encodeURIComponent(hunterResult.username)}`)}
+                          className={`h-8 px-3 rounded-md text-[12px] font-medium cursor-pointer transition ${primaryBtnCls}`}
+                        >
+                          Open in Graph &rarr;
+                        </button>
+                        <button
                           onClick={() => copyText(filteredProfiles.map((p) => p.url).join("\n"), `Copied ${filteredProfiles.length} URLs`)}
                           className={`h-8 px-2.5 rounded-md border text-[12px] font-medium cursor-pointer ${secondaryBtnCls}`}
                         >
@@ -883,6 +889,12 @@ const ReconSuite = () => {
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => navigate(`/node-visualization?recon=email&target=${encodeURIComponent(emailResult.email)}`)}
+                        className={`h-8 px-3 rounded-md text-[12px] font-medium cursor-pointer transition ${primaryBtnCls}`}
+                      >
+                        Open in Graph &rarr;
+                      </button>
                       <button
                         onClick={() => {
                           switchTab("domain");
@@ -1112,6 +1124,12 @@ const ReconSuite = () => {
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        onClick={() => navigate(`/node-visualization?recon=domain&target=${encodeURIComponent(domainResult.target)}`)}
+                        className={`h-8 px-3 rounded-md text-[12px] font-medium cursor-pointer transition ${primaryBtnCls}`}
+                      >
+                        Open in Graph &rarr;
+                      </button>
                       {(domainResult.summary?.resolved_ips || []).slice(0, 2).map((ip) => (
                         <button
                           key={ip}

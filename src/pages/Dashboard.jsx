@@ -34,6 +34,7 @@ const Dashboard = () => {
   const [status, setStatus] = useState(null);
   const [profiles, setProfiles] = useState(null);
   const [tiSummary, setTiSummary] = useState(null);
+  const [recentRecon, setRecentRecon] = useState([]);
   const [profileFilter, setProfileFilter] = useState("");
 
   useEffect(() => {
@@ -47,6 +48,10 @@ const Dashboard = () => {
     load("/api/status", setStatus);
     load("/api/threat-intel/dashboard", setTiSummary);
     load("/api/profiles", setProfiles);
+    authFetch("/api/osint/recent?limit=12")
+      .then((r) => r.json())
+      .then((d) => setRecentRecon(d.runs || []))
+      .catch(() => {});
   }, []);
 
   const totalDocs = summary?.collections
@@ -106,6 +111,16 @@ const Dashboard = () => {
                 }`}
               >
                 IOC Lookup
+              </button>
+              <button
+                onClick={() => navigate("/node-visualization")}
+                className={`h-8 px-3 rounded-md border text-[13px] font-medium transition cursor-pointer ${
+                  isDark
+                    ? "bg-[#111217] border-[#262934] text-zinc-200 hover:bg-[#1b1e27]"
+                    : "bg-white border-zinc-200 text-zinc-800 hover:bg-zinc-50"
+                }`}
+              >
+                Entity Graph
               </button>
               <button
                 onClick={() => navigate("/recon")}
@@ -176,6 +191,88 @@ const Dashboard = () => {
                 {status ? `${configuredApis}/${apiList.length} optional API keys set` : "Checking connectors..."}
               </div>
             </div>
+          </div>
+
+          {/* Recent Recon Investigations (Flows directly into Graph & Recon) */}
+          <div className="app-surface rounded-lg">
+            <div className={`px-4 py-3 border-b flex items-center justify-between ${borderCls}`}>
+              <div className="flex items-center gap-2">
+                <h2 className="text-[14px] font-semibold">Recent Recon Investigations</h2>
+                <span className={`text-[12px] font-mono tabular-nums ${mutedCls}`}>
+                  ({recentRecon.length})
+                </span>
+              </div>
+              <button
+                onClick={() => navigate("/node-visualization")}
+                className={`text-[12px] font-medium cursor-pointer transition ${
+                  isDark ? "text-zinc-400 hover:text-zinc-100" : "text-zinc-600 hover:text-zinc-950"
+                }`}
+              >
+                Open Investigation Graph &rarr;
+              </button>
+            </div>
+
+            {recentRecon.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[13px]">
+                  <thead>
+                    <tr className={`border-b text-[11px] font-medium ${borderCls} ${mutedCls}`}>
+                      <th className="py-2.5 px-4">Target</th>
+                      <th className="py-2.5 px-3">Type</th>
+                      <th className="py-2.5 px-3">Findings</th>
+                      <th className="py-2.5 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className={`divide-y ${isDark ? "divide-[#20222b]" : "divide-zinc-100"}`}>
+                    {recentRecon.slice(0, 6).map((r) => (
+                      <tr key={`${r.kind}-${r.identifier}`} className={`transition ${subtleRowHover}`}>
+                        <td className="py-2.5 px-4 font-mono text-[12px] font-medium">{r.target}</td>
+                        <td className={`py-2.5 px-3 text-[12px] capitalize ${mutedCls}`}>{r.kind}</td>
+                        <td className={`py-2.5 px-3 text-[12px] font-mono ${mutedCls}`}>{r.summary}</td>
+                        <td className="py-2.5 px-4 text-right space-x-3">
+                          <button
+                            onClick={() => navigate(`/recon?tab=${r.kind}&q=${encodeURIComponent(r.target)}`)}
+                            className={`text-[12px] font-medium cursor-pointer ${mutedCls} hover:underline`}
+                          >
+                            Details
+                          </button>
+                          <button
+                            onClick={() => navigate(`/node-visualization?recon=${r.kind}&target=${encodeURIComponent(r.identifier)}`)}
+                            className="text-[12px] font-medium text-blue-400 hover:underline cursor-pointer"
+                          >
+                            Open Graph &rarr;
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="p-6 flex flex-wrap items-center justify-between gap-4">
+                <p className={`text-[13px] ${mutedCls}`}>
+                  Start with any handle, email, or domain — ShadowHorn maps accounts, breaches, subdomains, ports, and CVEs into one live pivot graph.
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => navigate("/node-visualization?seed=torvalds")}
+                    className={`h-8 px-3 rounded-md border text-[12px] font-mono cursor-pointer ${
+                      isDark ? "border-[#262934] text-zinc-300 hover:bg-white/[0.04]" : "border-zinc-200 text-zinc-700 hover:bg-zinc-50"
+                    }`}
+                  >
+                    Graph: @torvalds
+                  </button>
+                  <button
+                    onClick={() => navigate("/node-visualization?seed=scanme.nmap.org")}
+                    className={`h-8 px-3 rounded-md border text-[12px] font-mono cursor-pointer ${
+                      isDark ? "border-[#262934] text-zinc-300 hover:bg-white/[0.04]" : "border-zinc-200 text-zinc-700 hover:bg-zinc-50"
+                    }`}
+                  >
+                    Graph: scanme.nmap.org
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Primary Operational Split */}

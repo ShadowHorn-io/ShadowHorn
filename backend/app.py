@@ -27,7 +27,12 @@ from duckduckgo_collector import collect_osint_sync
 from username_hunter import hunt_username_async, get_catalog_summary
 from email_osint import analyze_email_async
 from domain_recon import recon_target_async, normalize_target
-from graph_pivot import run_pivot_transform
+from graph_pivot import (
+    build_domain_pivot_graph,
+    build_email_pivot_graph,
+    build_username_pivot_graph,
+    run_pivot_transform,
+)
 
 # -----------------------------
 # AI Correlation Module
@@ -1974,6 +1979,122 @@ def osint_domain_recon():
         print(f"MongoDB save error for Domain Recon: {e}")
 
     return jsonify({"status": "success", "result": report}), 200
+
+
+@app.route("/api/osint/recent", methods=["GET"])
+@require_auth
+def osint_recent_runs():
+    """Return recent saved Recon runs across username, email, and domain collections."""
+    limit = min(max(int(request.args.get("limit", 25)), 1), 100)
+    mapping = [
+        ("username", "Username Hunter"),
+        ("email", "Email Intel"),
+        ("domain", "Domain Recon"),
+    ]
+    runs = []
+    for kind, col_name in mapping:
+        col = collections.get(col_name)
+        if col is None:
+            continue
+        try:
+            cursor = col.find({}, {"_id": 0}).sort("collected_at", -1).limit(limit)
+            for doc in cursor:
+                data = doc.get("data") or {}
+                ts = doc.get("collected_at")
+                iso_ts = ts.isoformat() + "Z" if hasattr(ts, "isoformat") else str(ts or "")
+                if kind == "username":
+                    target = data.get("username") or doc.get("identifier") or ""
+                    summary = f"{data.get('total_found', 0)}/{data.get('total_checked', 0)} accounts"
+                elif kind == "email":
+                    target = data.get("email") or doc.get("identifier") or ""
+                    summary = f"{data.get('risk_level', 'LOW')} ({data.get('risk_score', 0)}/100)"
+                else:
+                    target = data.get("target") or doc.get("identifier") or ""
+                    s = data.get("summary") or {}
+                    summary = f"{len(s.get('open_ports') or [])} ports, {len(s.get('cves') or [])} CVEs, {s.get('subdomains_count', 0)} subs"
+                runs.append({
+                    "kind": kind,
+                    "identifier": doc.get("identifier") or target,
+                    "target": target,
+                    "collected_at": iso_ts,
+                    "summary": summary,
+                })
+        except Exception as e:
+            print(f"Error loading recent {col_name}: {e}")
+
+    runs.sort(key=lambda r: r.get("collected_at") or "", reverse=True)
+    return jsonify({"runs": runs[:limit]}), 200
+
+
+@app.route("/api/graph/from-recon/<kind>/<path:identifier>", methods=["GET"])
+@require_auth
+def graph_from_recon(kind, identifier):
+    """Build a ready-to-render Cytoscape investigation graph from a saved Recon run."""
+    kind_norm = (kind or "").strip().lower()
+    col_map = {
+        "username": ("Username Hunter", "username", build_username_pivot_graph),
+        "email": ("Email Intel", "email", build_email_pivot_graph),
+        "domain": ("Domain Recon", "threat_intel", build_domain_pivot_graph),
+    }
+    if kind_norm not in col_map:
+        return jsonify({"error": "kind must be username, email, or domain"}), 400
+
+    col_name, root_type, builder = col_map[kind_norm]
+    col = collections.get(col_name)
+    if col is None:
+        return jsonify({"error": f"Collection {col_name} unavailable"}), 500
+
+    raw_ident = (identifier or "").strip()
+    sanitized = sanitize_identifier(raw_ident)
+    doc = (
+        col.find_one({"identifier": sanitized}, {"_id": 0})
+        or col.find_one({"identifier": raw_ident}, {"_id": 0})
+    )
+    if not doc or not doc.get("data"):
+        return jsonify({"error": f"No saved {kind_norm} recon found for {raw_ident}"}), 404
+
+    report = doc["data"]
+    if kind_norm == "username":
+        target = report.get("username") or raw_ident
+        root_node = {
+            "id": f"root-username-{sanitized}",
+            "label": f"@{target}",
+            "type": "username",
+            "fullIoc": target,
+            "isRoot": True,
+        }
+    elif kind_norm == "email":
+        target = report.get("email") or raw_ident
+        root_node = {
+            "id": f"root-email-{sanitized}",
+            "label": target,
+            "type": "email",
+            "fullIoc": target,
+            "risk_level": report.get("risk_level"),
+            "risk_score": report.get("risk_score"),
+            "isRoot": True,
+        }
+    else:
+        target = report.get("target") or raw_ident
+        root_node = {
+            "id": f"root-domain-{sanitized}",
+            "label": target,
+            "type": "threat_intel",
+            "ioc_type": "domain",
+            "fullIoc": target,
+            "isRoot": True,
+        }
+
+    graph = builder(root_node["id"], report)
+    return jsonify({
+        "status": "success",
+        "kind": kind_norm,
+        "target": target,
+        "root": root_node,
+        "nodes": [root_node] + graph["nodes"],
+        "edges": graph["edges"],
+        "summary": graph["summary"],
+    }), 200
 
 
 @app.route("/api/graph/pivot", methods=["POST"])
