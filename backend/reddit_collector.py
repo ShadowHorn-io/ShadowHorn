@@ -15,7 +15,7 @@ from pathlib import Path
 from datetime import datetime
 
 BASE = "https://www.reddit.com"
-HEADERS = {"User-Agent": "Mozilla/5.0 (OSINT-Collector)"}
+HEADERS = {"User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/ShadowHorn-io/ShadowHorn)"}
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
@@ -43,13 +43,14 @@ def safe_get(url):
 def extract_external_links(text):
     if not text:
         return []
-    urls = re.findall(r'(https?://[^\s)]+)', text)
+    urls = re.findall(r'(https?://[^\s)\]>"]+)', text)
     filtered = []
     for u in urls:
-        domain = urlparse(u).netloc.lower()
-        if any(x in domain for x in ["github.com", "gitlab.com", "drive.google.com", "dropbox.com", "mediafire.com"]):
-            filtered.append(u)
-    return list(set(filtered))
+        clean = u.rstrip(".,;:")
+        domain = urlparse(clean).netloc.lower()
+        if domain and "reddit.com" not in domain and "redd.it" not in domain:
+            filtered.append(clean)
+    return sorted(set(filtered))
 
 
 # -----------------------------
@@ -125,15 +126,33 @@ def fetch_comments(username, limit=50):
 # -----------------------------
 def analyze_activity(posts, comments):
     all_subs = [p["subreddit"] for p in posts] + [c["subreddit"] for c in comments]
-    active_subs = Counter(all_subs).most_common(3)
+    active_subs = Counter(all_subs).most_common(5)
 
     timestamps = [p["timestamp"] for p in posts + comments]
     hours = [int(t.split(" ")[1].split(":")[0]) for t in timestamps if " " in t]
-    active_hours = Counter(hours).most_common(3)
+    hour_counts = Counter(hours)
+    active_hours = hour_counts.most_common(5)
+
+    # Estimate likely sleep window (lowest 6-hour rolling UTC activity) -> inferred timezone hint
+    inferred_tz_hint = None
+    if len(hours) >= 5:
+        quiet_start = min(
+            range(24),
+            key=lambda h: sum(hour_counts.get((h + offset) % 24, 0) for offset in range(6)),
+        )
+        # Assume typical sleep midpoint is ~04:00 local time (quiet_start + 3h UTC)
+        sleep_mid_utc = (quiet_start + 3) % 24
+        offset = 4 - sleep_mid_utc
+        if offset > 12:
+            offset -= 24
+        elif offset < -12:
+            offset += 24
+        inferred_tz_hint = f"UTC{offset:+d} (estimated from {len(hours)} timestamps)"
 
     return {
         "most_active_subreddits": active_subs,
         "active_hours_utc": active_hours,
+        "inferred_timezone": inferred_tz_hint,
         "total_posts": len(posts),
         "total_comments": len(comments)
     }

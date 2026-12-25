@@ -9,15 +9,17 @@ import { ThemeContext } from "../contexts/ThemeContext";
 import { authFetch } from "../utils/auth";
 
 const platforms = [
-  "BreachDirectory",
-  "Twitter",
-  "Reddit",
-  "Medium",
-  "StackOverflow",
-  "Snapchat",
-  "Compromise Check",
-  "Search Engines",
+  "Username Hunter",
+  "Email Intel",
   "GitHub",
+  "Reddit",
+  "StackOverflow",
+  "Compromise Check",
+  "Medium",
+  "Twitter",
+  "Snapchat",
+  "Search Engines",
+  "BreachDirectory",
 ];
 
 const DataCollection = () => {
@@ -40,6 +42,9 @@ const DataCollection = () => {
   const [overwriteModal, setOverwriteModal] = useState({ show: false, identifier: "", pendingAction: "", data: null });
   const [savedThisSession, setSavedThisSession] = useState(false);
   const [lastSavedIdent, setLastSavedIdent] = useState("");
+  const [hunterResult, setHunterResult] = useState(null);
+  const [emailIntelResult, setEmailIntelResult] = useState(null);
+  const [hunterCategory, setHunterCategory] = useState("All");
 
   // Input change
   const handleChange = e => setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -193,10 +198,18 @@ const DataCollection = () => {
         }
 
         // Empty or error
-        if (!result.results?.[platform] || Object.keys(result.results[platform]).length === 0) {
+        const platformData = result.results?.[platform];
+        if (!platformData || Object.keys(platformData).length === 0) {
           newOutputs[i] = `${platform}: No data`;
         } else {
-          newOutputs[i] = `${platform}: ${JSON.stringify(result.results[platform], null, 2)}`;
+          newOutputs[i] = `${platform}: ${JSON.stringify(platformData, null, 2)}`;
+          if (platform === "Username Hunter" && !platformData.error) {
+            setHunterResult(platformData);
+            setHunterCategory("All");
+          }
+          if (platform === "Email Intel" && !platformData.error) {
+            setEmailIntelResult(platformData);
+          }
         }
         setOutputs([...newOutputs]);
       } catch (err) {
@@ -396,6 +409,137 @@ const DataCollection = () => {
             </form>
           )}
         </div>
+
+        {/* Structured Recon Highlights (Username Hunter + Email Intel) */}
+        {(hunterResult || emailIntelResult) && (
+          <div className="space-y-4 mb-6">
+            {hunterResult && (
+              <div className={`glass-card backdrop-blur-xl rounded-2xl p-5 border ${isDark ? "bg-white/5 border-white/10" : "bg-white border-gray-200"}`}>
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h3 className="text-lg font-bold">
+                      Username Hunter &mdash; <span className="text-blue-400">@{hunterResult.username}</span>
+                    </h3>
+                    <p className={`text-xs ${isDark ? "text-gray-400" : "text-gray-600"}`}>
+                      Found <strong>{hunterResult.total_found}</strong> / {hunterResult.total_checked} platforms ({hunterResult.high_confidence_found} high-confidence) in {hunterResult.elapsed_seconds}s
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {["All", ...Object.keys(hunterResult.categories_breakdown || {})].map((cat) => (
+                      <button
+                        key={cat}
+                        onClick={() => setHunterCategory(cat)}
+                        className={`px-2.5 py-1 rounded-full text-xs font-medium transition ${
+                          hunterCategory === cat
+                            ? "bg-blue-600 text-white"
+                            : isDark
+                            ? "bg-gray-800 text-gray-300 hover:bg-gray-700"
+                            : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                        }`}
+                      >
+                        {cat}{cat !== "All" ? ` (${hunterResult.categories_breakdown[cat]})` : ""}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {(hunterResult.pivots?.emails?.length > 0 || hunterResult.pivots?.websites?.length > 0) && (
+                  <div className={`text-xs p-3 rounded-xl mb-4 flex flex-wrap gap-3 ${isDark ? "bg-black/30 border border-white/5" : "bg-blue-50 border border-blue-100"}`}>
+                    {hunterResult.pivots?.emails?.length > 0 && (
+                      <span><strong>Emails mined:</strong> {hunterResult.pivots.emails.join(", ")}</span>
+                    )}
+                    {hunterResult.pivots?.locations?.length > 0 && (
+                      <span><strong>Locations:</strong> {hunterResult.pivots.locations.join(", ")}</span>
+                    )}
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 max-h-80 overflow-auto pr-1">
+                  {(hunterResult.found_profiles || [])
+                    .filter((p) => hunterCategory === "All" || p.category === hunterCategory)
+                    .map((p) => (
+                      <a
+                        key={`${p.site}-${p.url}`}
+                        href={p.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`block p-3 rounded-xl border transition hover:border-blue-400 ${isDark ? "bg-black/30 border-white/10" : "bg-gray-50 border-gray-200"}`}
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className="font-semibold text-sm truncate">{p.site}</span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] font-mono ${p.verification === "json_api" ? "bg-emerald-500/20 text-emerald-300" : "bg-blue-500/20 text-blue-300"}`}>
+                              {p.verification === "json_api" ? "API" : "META"}
+                            </span>
+                            <span className={`px-1.5 py-0.5 rounded text-[10px] ${isDark ? "bg-gray-800 text-gray-300" : "bg-gray-200 text-gray-700"}`}>
+                              {p.category}
+                            </span>
+                          </div>
+                        </div>
+                        {p.metadata?.display_name && (
+                          <p className={`text-xs font-medium truncate ${isDark ? "text-gray-200" : "text-gray-800"}`}>{p.metadata.display_name}</p>
+                        )}
+                        {p.metadata?.bio && (
+                          <p className={`text-xs line-clamp-2 mt-0.5 ${isDark ? "text-gray-400" : "text-gray-600"}`}>{p.metadata.bio}</p>
+                        )}
+                        <p className="text-[11px] text-blue-400 truncate mt-1">{p.url}</p>
+                      </a>
+                    ))}
+                </div>
+              </div>
+            )}
+
+            {emailIntelResult && (
+              <div className={`glass-card backdrop-blur-xl rounded-2xl p-5 border ${isDark ? "bg-white/5 border-white/10" : "bg-white border-gray-200"}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div>
+                    <h3 className="text-lg font-bold">
+                      Email Intelligence &mdash; <span className="text-blue-400">{emailIntelResult.email}</span>
+                    </h3>
+                    <p className={`text-xs ${isDark ? "text-gray-400" : "text-gray-600"}`}>
+                      Provider: <strong>{emailIntelResult.dns_security?.mail_provider || emailIntelResult.domain_info?.provider}</strong> &bull;
+                      SPF: {emailIntelResult.dns_security?.has_spf ? "Yes" : "No"} &bull;
+                      DMARC: {emailIntelResult.dns_security?.dmarc_policy || "None"} &bull;
+                      Breaches: <strong>{emailIntelResult.breaches?.breach_count || 0}</strong> &bull;
+                      Stealers: <strong>{emailIntelResult.hudsonrock?.stealers_count || 0}</strong>
+                    </p>
+                  </div>
+                  <span className={`px-3 py-1 rounded-full text-xs font-bold ${
+                    emailIntelResult.risk_level === "CRITICAL" || emailIntelResult.risk_level === "HIGH"
+                      ? "bg-red-500/20 text-red-300 border border-red-500/40"
+                      : emailIntelResult.risk_level === "MEDIUM"
+                      ? "bg-amber-500/20 text-amber-300 border border-amber-500/40"
+                      : "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
+                  }`}>
+                    {emailIntelResult.risk_level} ({emailIntelResult.risk_score}/100)
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  <div className={`p-3 rounded-xl border ${isDark ? "bg-black/30 border-white/10" : "bg-gray-50 border-gray-200"}`}>
+                    <p className="font-semibold mb-1">Gravatar &amp; GitHub</p>
+                    <p>Gravatar: {emailIntelResult.gravatar?.found ? (emailIntelResult.gravatar.display_name || "Found") : "Not found"}</p>
+                    <p>GitHub: {emailIntelResult.github?.found ? emailIntelResult.github.accounts.map((a) => `@${a.username}`).join(", ") : "None"}</p>
+                  </div>
+                  <div className={`p-3 rounded-xl border ${isDark ? "bg-black/30 border-white/10" : "bg-gray-50 border-gray-200"}`}>
+                    <p className="font-semibold mb-1">OpenPGP Keys</p>
+                    <p>{emailIntelResult.pgp?.found ? `${emailIntelResult.pgp.keys?.length || 1} key(s) found` : "No public PGP keys"}</p>
+                    {emailIntelResult.pgp?.alternate_emails?.length > 0 && (
+                      <p className="text-amber-300 mt-1">Alt emails: {emailIntelResult.pgp.alternate_emails.join(", ")}</p>
+                    )}
+                  </div>
+                  <div className={`p-3 rounded-xl border ${isDark ? "bg-black/30 border-white/10" : "bg-gray-50 border-gray-200"}`}>
+                    <p className="font-semibold mb-1">Breaches (XposedOrNot)</p>
+                    <p>
+                      {emailIntelResult.breaches?.breach_count > 0
+                        ? emailIntelResult.breaches.breaches.slice(0, 6).map((b) => b.name).join(", ")
+                        : "No breaches reported"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Output Panels */}
         <div className="grid grid-cols-2 grid-rows-2 gap-4 mb-6">

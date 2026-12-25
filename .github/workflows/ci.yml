@@ -43,7 +43,7 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install minimal test dependencies
-        run: pip install flask pymongo
+        run: pip install flask pymongo aiohttp requests
       - name: Run unit tests
         run: python -m unittest discover -s backend/tests -v
 
