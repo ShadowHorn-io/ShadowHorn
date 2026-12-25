@@ -24,6 +24,8 @@ from compromise_checker import check_user_compromise as compromise_osint
 from breach_directory import fetch_breachdirectory
 from profile_osint import ProfileOSINT
 from duckduckgo_collector import collect_osint_sync
+from username_hunter import hunt_username_async, get_catalog_summary
+from email_osint import analyze_email_async
 
 # -----------------------------
 # AI Correlation Module
@@ -75,6 +77,8 @@ api_collection = settings_db["api_keys"]
 data_db = client["data_db"]
 
 collections = {
+    "Username Hunter": data_db["username_hunter"],
+    "Email Intel": data_db["email_intel"],
     "GitHub": data_db["github"],
     "Twitter": data_db["twitter"],
     "Reddit": data_db["reddit"],
@@ -120,6 +124,10 @@ PLATFORM_ALIASES = {
     "search": "Search Engines",
     "profileosint": "ProfileOSINT",
     "profile": "ProfileOSINT",
+    "usernamehunter": "Username Hunter",
+    "hunter": "Username Hunter",
+    "emailintel": "Email Intel",
+    "email": "Email Intel",
 }
 
 def parse_username_query(username_input: str) -> dict:
@@ -214,7 +222,7 @@ def save_platform_json(identifier, platform, data):
 # -----------------------------
 # Async OSINT Collector
 # -----------------------------
-async def collect_async(username, full_name, keyword, selected_platforms, api_keys, mode="fast", prompt=None, platform_usernames=None):
+async def collect_async(username, full_name, keyword, selected_platforms, api_keys, mode="fast", prompt=None, platform_usernames=None, email=""):
     """
     Collect OSINT data from multiple platforms.
     
@@ -229,9 +237,10 @@ async def collect_async(username, full_name, keyword, selected_platforms, api_ke
         platform_usernames: Dict mapping platform names to specific usernames
                            e.g., {"GitHub": "user1", "Snapchat": "user2"}
                            If not provided, falls back to `username` for all platforms.
+        email: Optional target email address for keyless Email Intel and breach checks.
     """
     results = {}
-    identifier = username or full_name
+    identifier = email or username or full_name
     tasks = []
     
     # Helper to get username for a specific platform
@@ -253,13 +262,36 @@ async def collect_async(username, full_name, keyword, selected_platforms, api_ke
             results[platform_name] = {"error": str(e)}
             print(f"{platform_name} collector error: {e}")
 
-    # GitHub
+    # Username Hunter (120+ platforms, async, zero API keys)
+    uh_user = get_username_for("Username Hunter")
+    if uh_user and ("Username Hunter" in selected_platforms or not selected_platforms):
+        async def hunter_task(u=uh_user):
+            try:
+                results["Username Hunter"] = await hunt_username_async(u)
+            except Exception as e:
+                results["Username Hunter"] = {"error": str(e)}
+        tasks.append(hunter_task())
+
+    # Email Intel (DNS MX/SPF/DMARC, Gravatar, PGP, XposedOrNot, GitHub, HudsonRock)
+    target_email = (email or "").strip()
+    if not target_email and "@" in (identifier or ""):
+        target_email = identifier.strip()
+    if target_email and ("Email Intel" in selected_platforms or not selected_platforms):
+        gh_tok = api_keys.get("github", "")
+        async def email_task(em=target_email, tok=gh_tok):
+            try:
+                results["Email Intel"] = await analyze_email_async(em, github_token=tok)
+            except Exception as e:
+                results["Email Intel"] = {"error": str(e)}
+        tasks.append(email_task())
+
+    # GitHub (works keyless via public API; uses token when configured for higher limits)
     gh_user = get_username_for("GitHub")
     if gh_user and ("GitHub" in selected_platforms or not selected_platforms):
         token = api_keys.get("github", "")
         tasks.append(run_sync(
             "GitHub",
-            lambda u=gh_user: github_osint(u, token) if token else {"error": "GitHub token missing"}
+            lambda u=gh_user, t=token: github_osint(u, t)
         ))
 
     # Twitter
@@ -385,7 +417,8 @@ def collect_profile_route():
             api_keys, 
             mode=mode, 
             prompt=prompt,
-            platform_usernames=platform_usernames
+            platform_usernames=platform_usernames,
+            email=email,
         )
     )
 
@@ -1705,6 +1738,87 @@ def api_cleanup():
 # -----------------------------
 # Health Check Endpoint
 # -----------------------------
+@app.route("/api/osint/username-sites", methods=["GET"])
+@require_auth
+def osint_username_sites():
+    """Return catalog size and category breakdown for the Username Hunter."""
+    return jsonify(get_catalog_summary()), 200
+
+
+@app.route("/api/osint/username-hunt", methods=["POST"])
+@require_auth
+def osint_username_hunt():
+    """Run an instant multi-platform async username hunt (120+ sites, zero API keys)."""
+    data = request.get_json() or {}
+    username = (data.get("username") or "").strip()
+    categories = data.get("categories")
+    if not username:
+        return jsonify({"error": "username is required"}), 400
+    try:
+        report = asyncio.run(hunt_username_async(username, categories=categories))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"error": f"Username hunt failed: {exc}"}), 500
+
+    ident = sanitize_identifier(report["username"])
+    save_platform_json(ident, "Username Hunter", report)
+    try:
+        collections["Username Hunter"].update_one(
+            {"identifier": ident},
+            {
+                "$set": {
+                    "identifier": ident,
+                    "collected_at": datetime.datetime.utcnow(),
+                    "data": report,
+                }
+            },
+            upsert=True,
+        )
+    except Exception as e:
+        print(f"MongoDB save error for Username Hunter: {e}")
+
+    return jsonify({"status": "success", "result": report}), 200
+
+
+@app.route("/api/osint/email-intel", methods=["POST"])
+@require_auth
+def osint_email_intel():
+    """Run keyless email intelligence (DNS, Gravatar, PGP, XposedOrNot, GitHub, HudsonRock)."""
+    data = request.get_json() or {}
+    email = (data.get("email") or "").strip()
+    if not email:
+        return jsonify({"error": "email is required"}), 400
+    api_keys = get_saved_keys()
+    try:
+        report = asyncio.run(
+            analyze_email_async(email, github_token=api_keys.get("github", ""))
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"error": f"Email intelligence failed: {exc}"}), 500
+
+    ident = sanitize_identifier(report["email"])
+    save_platform_json(ident, "Email Intel", report)
+    try:
+        collections["Email Intel"].update_one(
+            {"identifier": ident},
+            {
+                "$set": {
+                    "identifier": ident,
+                    "collected_at": datetime.datetime.utcnow(),
+                    "data": report,
+                }
+            },
+            upsert=True,
+        )
+    except Exception as e:
+        print(f"MongoDB save error for Email Intel: {e}")
+
+    return jsonify({"status": "success", "result": report}), 200
+
+
 @app.route("/api/health", methods=["GET"])
 def health_check():
     try:

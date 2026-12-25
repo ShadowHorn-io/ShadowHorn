@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 import re
 from pathlib import Path
-import shutil
+from urllib.parse import quote_plus
 
 # ----------------------------
 # OSINT Results Folder
@@ -17,9 +17,14 @@ if not OSINT_RESULTS_DIR.exists():
 # Fetch COMB leaks from ProxyNova
 # ----------------------------
 def fetch_comb_leaks(username_or_email, limit=100):
-    url = f"https://api.proxynova.com/comb?query={username_or_email}&start=0&limit={limit}"
+    encoded = quote_plus(username_or_email)
+    url = f"https://api.proxynova.com/comb?query={encoded}&start=0&limit={limit}"
     try:
-        resp = requests.get(url, timeout=15)
+        resp = requests.get(
+            url,
+            headers={"User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/ShadowHorn-io/ShadowHorn)"},
+            timeout=15,
+        )
         if resp.status_code == 200:
             data = resp.json()
             leaks = data.get("lines", [])
@@ -38,31 +43,61 @@ def is_email(input_str):
 # Fetch HudsonRock info-stealer compromise
 # ----------------------------
 def fetch_hudsonrock(username_or_email):
+    encoded = quote_plus(username_or_email)
     if is_email(username_or_email):
-        url = f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-email?email={username_or_email}"
+        url = f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-email?email={encoded}"
     else:
-        url = f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-username?username={username_or_email}"
+        url = f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-username?username={encoded}"
     
     try:
-        resp = requests.get(url, timeout=15)
+        resp = requests.get(
+            url,
+            headers={"User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/ShadowHorn-io/ShadowHorn)"},
+            timeout=15,
+        )
         if resp.status_code == 200:
             return resp.json()
     except Exception as e:
         print(f"[!] Error fetching HudsonRock data: {e}")
     return {"message": "No data found", "stealers": []}
 
+
+def fetch_xposedornot_breaches(email):
+    """Free keyless breach check via XposedOrNot for email identifiers."""
+    if not is_email(email):
+        return {"breach_count": 0, "breaches": []}
+    url = f"https://api.xposedornot.com/v1/check-email/{quote_plus(email)}"
+    try:
+        resp = requests.get(
+            url,
+            headers={"User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/ShadowHorn-io/ShadowHorn)"},
+            timeout=15,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            raw = data.get("breaches") or []
+            names = raw[0] if raw and isinstance(raw[0], list) else raw
+            clean = [str(n) for n in names if n]
+            return {"breach_count": len(clean), "breaches": clean}
+    except Exception as e:
+        print(f"[!] Error fetching XposedOrNot breaches: {e}")
+    return {"breach_count": 0, "breaches": []}
+
 # ----------------------------
-# Compute simple compromise score
+# Compute compromise score
 # ----------------------------
-def compute_score(comb_data, hudson_data):
+def compute_score(comb_data, hudson_data, xposed_data=None):
     score = 0
     status = "SAFE"
     
     if comb_data["comb_leaks_found"] > 0:
-        score += min(comb_data["comb_leaks_found"], 50)
-    if hudson_data.get("total_user_services", 0) > 0:
-        score += min(hudson_data["total_user_services"], 50)
-    
+        score += min(comb_data["comb_leaks_found"] * 5, 45)
+    if hudson_data.get("total_user_services", 0) > 0 or len(hudson_data.get("stealers") or []) > 0:
+        score += max(35, min(hudson_data.get("total_user_services", 0) * 5, 50))
+    if xposed_data and xposed_data.get("breach_count", 0) > 0:
+        score += min(xposed_data["breach_count"] * 8, 40)
+
+    score = min(score, 100)
     if score >= 50:
         status = "COMPROMISED"
     elif score >= 20:
@@ -97,14 +132,16 @@ def save_compromise_result(username_or_email, result):
 def check_user_compromise(username_or_email):
     comb_data = fetch_comb_leaks(username_or_email)
     hudson_data = fetch_hudsonrock(username_or_email)
+    xposed_data = fetch_xposedornot_breaches(username_or_email)
     
-    score, status = compute_score(comb_data, hudson_data)
+    score, status = compute_score(comb_data, hudson_data, xposed_data)
     
     result = {
         "username_or_email": username_or_email,
         "comb_leaks_found": comb_data["comb_leaks_found"],
         "comb_leaks": comb_data["comb_leaks"],
         "hudsonrock_data": hudson_data,
+        "xposedornot_breaches": xposed_data,
         "compromise_score": score,
         "status": status,
         "collected_at": datetime.now().isoformat()

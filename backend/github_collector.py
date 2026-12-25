@@ -26,7 +26,10 @@ OSINT_RESULTS_DIR.mkdir(exist_ok=True)
 # Auth + Request Helper
 # -----------------------------
 def get_auth_headers(token):
-    headers = {"Accept": "application/vnd.github.v3+json"}
+    headers = {
+        "Accept": "application/vnd.github.v3+json",
+        "User-Agent": "ShadowHorn-OSINT/1.2 (+https://github.com/ShadowHorn-io/ShadowHorn)",
+    }
     if token:
         headers["Authorization"] = f"token {token}"
     return headers
@@ -34,7 +37,11 @@ def get_auth_headers(token):
 
 def safe_get(url, token, params=None):
     headers = get_auth_headers(token)
-    resp = requests.get(url, headers=headers, params=params)
+    try:
+        resp = requests.get(url, headers=headers, params=params, timeout=15)
+    except requests.RequestException as exc:
+        logging.error(f"Request error for {url}: {exc}")
+        return {}, f"Request error: {exc}", 0
 
     if resp.status_code == 200:
         return resp.json(), None, 0
@@ -67,7 +74,7 @@ def collect_user(username, token):
 
 def collect_top_repos(username, token):
     url = f"{BASE}/users/{username}/repos"
-    params = {"sort": "updated", "per_page": 5}
+    params = {"sort": "updated", "per_page": 15}
     repos, warning, wait = safe_get(url, token, params)
     result = []
     for r in repos or []:
@@ -82,6 +89,72 @@ def collect_top_repos(username, token):
             "forks_count": r.get("forks_count")
         })
     return result, warning, wait
+
+
+def collect_commit_emails(username, token):
+    """Mine public PushEvent commits for real author emails and display names."""
+    events, warning, wait = safe_get(
+        f"{BASE}/users/{username}/events/public", token, params={"per_page": 100}
+    )
+    emails = set()
+    author_names = set()
+    if isinstance(events, list):
+        for ev in events:
+            if ev.get("type") != "PushEvent":
+                continue
+            commits = (ev.get("payload") or {}).get("commits") or []
+            for commit in commits:
+                author = commit.get("author") or {}
+                em = (author.get("email") or "").strip().lower()
+                name = (author.get("name") or "").strip()
+                if em and "users.noreply.github.com" not in em and "@" in em:
+                    emails.add(em)
+                if name:
+                    author_names.add(name)
+    return {
+        "emails": sorted(emails),
+        "author_names": sorted(author_names)[:15],
+    }, warning, wait
+
+
+def collect_gpg_and_ssh_keys(username, token):
+    """Inspect public GPG keys (often exposing real emails) and SSH key count."""
+    gpg_raw, w1, wait1 = safe_get(f"{BASE}/users/{username}/gpg_keys", token)
+    ssh_raw, w2, wait2 = safe_get(f"{BASE}/users/{username}/keys", token)
+
+    gpg_emails = set()
+    gpg_key_ids = []
+    if isinstance(gpg_raw, list):
+        for k in gpg_raw:
+            if k.get("key_id"):
+                gpg_key_ids.append(k["key_id"])
+            for em_obj in k.get("emails") or []:
+                em = (em_obj.get("email") or "").strip().lower()
+                if em and "users.noreply.github.com" not in em:
+                    gpg_emails.add(em)
+
+    ssh_count = len(ssh_raw) if isinstance(ssh_raw, list) else 0
+    warning = w1 or w2
+    return {
+        "gpg_key_ids": gpg_key_ids,
+        "gpg_emails": sorted(gpg_emails),
+        "ssh_key_count": ssh_count,
+    }, warning, max(wait1, wait2)
+
+
+def collect_gists(username, token):
+    raw, warning, wait = safe_get(f"{BASE}/users/{username}/gists", token, params={"per_page": 10})
+    gists = []
+    if isinstance(raw, list):
+        for g in raw:
+            gists.append({
+                "id": g.get("id"),
+                "description": g.get("description"),
+                "html_url": g.get("html_url"),
+                "files": list((g.get("files") or {}).keys())[:5],
+                "created_at": g.get("created_at"),
+            })
+    return gists, warning, wait
 
 
 def collect_followers_sample(username, token):
@@ -141,6 +214,37 @@ def collect_osint(username, token):
     if warning:
         warnings.append(warning)
         max_wait = max(max_wait, wait)
+
+    commit_intel, warning, wait = collect_commit_emails(username, token)
+    result["commit_intel"] = commit_intel
+    if warning:
+        warnings.append(warning)
+        max_wait = max(max_wait, wait)
+
+    key_intel, warning, wait = collect_gpg_and_ssh_keys(username, token)
+    result["keys"] = key_intel
+    if warning:
+        warnings.append(warning)
+        max_wait = max(max_wait, wait)
+
+    gists, warning, wait = collect_gists(username, token)
+    result["gists"] = gists
+    if warning:
+        warnings.append(warning)
+        max_wait = max(max_wait, wait)
+
+    # Aggregate all discovered emails & top programming languages
+    all_emails = set(commit_intel.get("emails") or []) | set(key_intel.get("gpg_emails") or [])
+    if user_data.get("email"):
+        all_emails.add(str(user_data["email"]).strip().lower())
+    result["discovered_emails"] = sorted(all_emails)
+
+    lang_counts = {}
+    for r in repos_data:
+        lang = r.get("language")
+        if lang:
+            lang_counts[lang] = lang_counts.get(lang, 0) + 1
+    result["top_languages"] = sorted(lang_counts.items(), key=lambda kv: -kv[1])[:8]
 
     return {"data": result, "warnings": warnings, "wait_seconds": max_wait}
 
