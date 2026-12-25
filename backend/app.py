@@ -44,7 +44,15 @@ from auth import register_auth_routes, require_auth, ensure_default_user
 # -----------------------------
 # Threat Intelligence Module
 # -----------------------------
-from threat_intel import lookup_ioc, detect_ioc_type, get_threat_feeds
+from threat_intel import (
+    lookup_ioc,
+    lookup_bulk_iocs,
+    detect_ioc_type,
+    get_threat_feeds,
+    refang,
+    export_stix_bundle,
+    export_csv,
+)
 from threat_intel.nvd_cve import lookup_cve, search_cves
 from cti_report import generate_investigation_report, generate_ioc_report
 from cti_report_pdf import build_investigation_report_pdf, build_ioc_report_pdf
@@ -1346,7 +1354,7 @@ def ti_lookup():
     """
     try:
         payload = request.get_json() or {}
-        ioc_value = (payload.get("ioc") or "").strip()
+        ioc_value = refang(payload.get("ioc") or "").strip()
         force = bool(payload.get("force", False))
         investigation_id = (payload.get("investigation_id") or "").strip() or None
 
@@ -1358,6 +1366,8 @@ def ti_lookup():
             return jsonify({
                 "error": "Unrecognized IOC type. Supported: IP address, domain, URL, file hash (MD5/SHA1/SHA256), CVE ID."
             }), 400
+        if ioc_type == "cve":
+            ioc_value = ioc_value.upper()
 
         # Check cache unless force refresh
         if not force:
@@ -1443,6 +1453,95 @@ def ti_history():
 
         history = list(cursor)
         return jsonify({"history": history, "total": len(history)}), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/threat-intel/bulk-lookup", methods=["POST"])
+@require_auth
+def ti_bulk_lookup():
+    """Refang, extract, and enrich multiple IOCs from raw logs or pasted text."""
+    try:
+        payload = request.get_json() or {}
+        raw_text = payload.get("text") or ""
+        if isinstance(payload.get("iocs"), list):
+            raw_text = "\n".join(str(x) for x in payload["iocs"])
+        investigation_id = (payload.get("investigation_id") or "").strip() or None
+        max_iocs = int(payload.get("max_iocs", 25))
+        include_private = bool(payload.get("include_private_ips", False))
+
+        if not raw_text.strip():
+            return jsonify({"error": "Provide 'text' or 'iocs' containing indicators to enrich"}), 400
+
+        keys = get_saved_keys()
+        report = lookup_bulk_iocs(
+            raw_text, keys, max_iocs=max_iocs, include_private_ips=include_private
+        )
+        now = datetime.datetime.utcnow()
+        saved_count = 0
+        for item in report.get("results") or []:
+            if item.get("error") and not item.get("sources"):
+                continue
+            doc = {
+                "ioc": item["ioc"],
+                "ioc_type": item["ioc_type"],
+                "sources": item.get("sources", {}),
+                "threat_score": item.get("threat_score", {}),
+                "looked_up_at": now,
+            }
+            if investigation_id:
+                doc["investigation_id"] = investigation_id
+            ti_collection.update_one({"ioc": item["ioc"]}, {"$set": doc}, upsert=True)
+            saved_count += 1
+
+        if investigation_id and saved_count > 0:
+            inv_collection.update_one(
+                {"_id": ObjectId(investigation_id)},
+                {"$inc": {"ioc_count": saved_count}, "$set": {"updated_at": now}},
+            )
+
+        return jsonify(report), 200
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/threat-intel/export/stix", methods=["GET"])
+@require_auth
+def ti_export_stix():
+    """Export stored IOCs (optionally scoped to an investigation) as a STIX 2.1 bundle."""
+    try:
+        investigation_id = request.args.get("investigation_id", "").strip()
+        query = {"investigation_id": investigation_id} if investigation_id else {}
+        inv_doc = None
+        if investigation_id:
+            raw_inv = inv_collection.find_one({"_id": ObjectId(investigation_id)})
+            if raw_inv:
+                raw_inv["id"] = str(raw_inv.pop("_id"))
+                inv_doc = raw_inv
+
+        iocs = list(ti_collection.find(query, {"_id": 0}).sort("looked_up_at", -1).limit(500))
+        bundle = export_stix_bundle(iocs, investigation=inv_doc)
+        resp = make_response(json.dumps(bundle, indent=2, default=str))
+        resp.headers["Content-Type"] = "application/stix+json"
+        resp.headers["Content-Disposition"] = 'attachment; filename="shadowhorn-cti-stix21.json"'
+        return resp
+    except Exception as e:
+        return jsonify({"error": str(e)}), 500
+
+
+@app.route("/api/threat-intel/export/csv", methods=["GET"])
+@require_auth
+def ti_export_csv():
+    """Export stored IOCs (optionally scoped to an investigation) as CSV."""
+    try:
+        investigation_id = request.args.get("investigation_id", "").strip()
+        query = {"investigation_id": investigation_id} if investigation_id else {}
+        iocs = list(ti_collection.find(query, {"_id": 0}).sort("looked_up_at", -1).limit(1000))
+        csv_text = export_csv(iocs)
+        resp = make_response(csv_text)
+        resp.headers["Content-Type"] = "text/csv; charset=utf-8"
+        resp.headers["Content-Disposition"] = 'attachment; filename="shadowhorn-cti-iocs.csv"'
+        return resp
     except Exception as e:
         return jsonify({"error": str(e)}), 500
 
