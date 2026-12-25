@@ -69,6 +69,105 @@ const NodeVisualization = () => {
   const [tiLoading, setTiLoading] = useState(false);
   const [ctiInvestigations, setCtiInvestigations] = useState([]);
   const [selectedInvestigation, setSelectedInvestigation] = useState(""); // "" = all lookups
+  const [pivotLoading, setPivotLoading] = useState("");
+  const [pivotNotice, setPivotNotice] = useState("");
+
+  // Detect applicable live pivot transforms for the currently selected node
+  const getAvailablePivots = (node) => {
+    if (!node) return [];
+    const raw = String(node.fullIoc || node.label || "").trim();
+    const cleaned = raw.replace(/^@/, "");
+    const actions = [];
+
+    const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleaned);
+    const isCVE = /^CVE-\d{4}-\d{4,}$/i.test(cleaned);
+    const isIP = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(cleaned) || (cleaned.includes(":") && /^[0-9a-fA-F:]+$/.test(cleaned));
+    const isHash = /^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$/.test(cleaned);
+    const isURL = /^https?:\/\//i.test(cleaned);
+    const isDomain = !isEmail && !isIP && /^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,}$/.test(cleaned);
+    const isHandle = !isEmail && !isCVE && !isIP && !isURL && !isDomain && /^[A-Za-z0-9][A-Za-z0-9._-]{1,39}$/.test(cleaned);
+
+    if (isEmail || node.type === "email") {
+      actions.push({ transform: "email_intel", value: cleaned, label: "Email Intel (7 Probes)", color: "bg-pink-600 hover:bg-pink-500" });
+      actions.push({ transform: "domain_recon", value: cleaned, label: "Domain Recon", color: "bg-indigo-600 hover:bg-indigo-500" });
+    }
+    if (isIP || isDomain || isURL || isHash || isCVE) {
+      actions.push({ transform: "cti_lookup", value: cleaned, label: "CTI Enrich (KEV/EPSS)", color: "bg-red-600 hover:bg-red-500" });
+    }
+    if (isIP || isDomain || isURL) {
+      actions.push({ transform: "domain_recon", value: cleaned, label: "Infra / Port Recon", color: "bg-purple-600 hover:bg-purple-500" });
+    }
+    if (isHandle && ["username", "user", "connection"].includes(node.type)) {
+      actions.push({ transform: "username_hunt", value: cleaned, label: "Hunt 126+ Sites", color: "bg-blue-600 hover:bg-blue-500" });
+    }
+    if (node.url && /^https?:\/\//i.test(node.url) && !isDomain && !isURL) {
+      actions.push({ transform: "domain_recon", value: node.url, label: "Recon Host Domain", color: "bg-purple-600 hover:bg-purple-500" });
+    }
+    return actions;
+  };
+
+  const iconForPivotNode = (n) => {
+    if (n.type === "email" || n.type === "username") return arrobaIcon;
+    if (n.type === "location") return mapIcon;
+    if (n.ioc_type && iocTypeIcons[n.ioc_type]) return iocTypeIcons[n.ioc_type];
+    if (n.type === "threat_intel") return shieldIcon;
+    return aboutIcon;
+  };
+
+  const runGraphPivot = async (transform, value) => {
+    if (!selectedNode) return;
+    setPivotLoading(transform);
+    setPivotNotice("");
+    try {
+      const res = await authFetch("/api/graph/pivot", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          transform,
+          value,
+          source_node_id: selectedNode.id,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setPivotNotice(`Error: ${data.error || "Pivot transform failed"}`);
+        return;
+      }
+
+      const incomingNodes = (data.nodes || []).map((n) => ({
+        data: { ...n, icon: iconForPivotNode(n) },
+      }));
+      const incomingEdges = (data.edges || []).map((e) => ({ data: e }));
+      const incoming = [...incomingNodes, ...incomingEdges];
+
+      const mergeInto = (prev) => {
+        const existing = new Set(prev.map((el) => el.data?.id));
+        const fresh = incoming.filter((el) => el.data?.id && !existing.has(el.data.id));
+        return fresh.length ? [...prev, ...fresh] : prev;
+      };
+
+      if (graphMode === "cti") {
+        setTiElements(mergeInto);
+      } else {
+        setElements(mergeInto);
+      }
+
+      setPivotNotice(data.summary || `Expanded +${incomingNodes.length} node(s)`);
+      setTimeout(() => {
+        if (cyRef.current) {
+          try {
+            cyRef.current.layout({ name: "cose-bilkent", animate: true, fit: true, padding: 40 }).run();
+          } catch {
+            cyRef.current.fit();
+          }
+        }
+      }, 120);
+    } catch (e) {
+      setPivotNotice("Error: Unable to reach pivot API");
+    } finally {
+      setPivotLoading("");
+    }
+  };
 
   // Icon maps for CTI graph nodes
   const iocTypeIcons = { ip: ipAddressIcon, domain: domainIcon, url: urlLinkIcon, hash: hashIcon, cve: bugIcon };
@@ -1518,6 +1617,33 @@ const NodeVisualization = () => {
                       <p className="text-xs font-semibold text-purple-300">
                         🔗 {selectedNode.relationship}
                       </p>
+                    </div>
+                  )}
+
+                  {/* Interactive Live Graph Pivot Transforms */}
+                  {getAvailablePivots(selectedNode).length > 0 && (
+                    <div className="mt-4 pt-4 border-t border-gray-700/60">
+                      <p className="text-xs font-semibold text-blue-400 uppercase tracking-wider mb-2">
+                        ⚡ Live Graph Pivots
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {getAvailablePivots(selectedNode).map((act) => (
+                          <button
+                            key={`${act.transform}-${act.value}`}
+                            type="button"
+                            disabled={!!pivotLoading}
+                            onClick={() => runGraphPivot(act.transform, act.value)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-semibold text-white transition disabled:opacity-50 ${act.color}`}
+                          >
+                            {pivotLoading === act.transform ? "Running..." : act.label}
+                          </button>
+                        ))}
+                      </div>
+                      {pivotNotice && (
+                        <p className={`mt-2 text-xs ${pivotNotice.startsWith("Error:") ? "text-red-400" : "text-emerald-400"}`}>
+                          {pivotNotice}
+                        </p>
+                      )}
                     </div>
                   )}
                 </div>

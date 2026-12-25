@@ -311,6 +311,42 @@ export const transformCorrelationToGraph = (correlationData) => {
     });
   }
 
+  // ==================== USERNAME HUNTER PROFILES ====================
+  if (Array.isArray(result.found_profiles)) {
+    result.found_profiles.slice(0, 30).forEach((prof, idx) => {
+      const site = prof.site || `Platform-${idx}`;
+      const pid = `hunter-${site.toLowerCase().replace(/[^a-z0-9]+/g, "-")}-${idx}`;
+      addNode(pid, site, "source", {
+        platform: site.toLowerCase(),
+        url: prof.url,
+        bio: prof.metadata?.bio,
+        location: prof.metadata?.location,
+        description: `${prof.category || "OSINT"} (${prof.verification || "meta"})`,
+      });
+      addLink(mainId, pid, `profile on ${site}`);
+    });
+  }
+
+  // ==================== DISCOVERED PIVOT ARTIFACTS ====================
+  if (result.pivots && typeof result.pivots === "object") {
+    (result.pivots.emails || []).forEach((email) => {
+      const eid = `email-${email}`;
+      addNode(eid, email, "email", { fullIoc: email });
+      addLink(mainId, eid, "mined email");
+    });
+    (result.pivots.websites || []).slice(0, 10).forEach((url, idx) => {
+      const wid = `website-${idx}-${url}`;
+      let label = url;
+      try {
+        label = new URL(url).hostname || url;
+      } catch {
+        // keep raw url
+      }
+      addNode(wid, label, "source", { platform: "website", url, fullIoc: label });
+      addLink(mainId, wid, "linked website");
+    });
+  }
+
   return { nodes, links };
 };
 

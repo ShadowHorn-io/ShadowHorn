@@ -27,6 +27,7 @@ from duckduckgo_collector import collect_osint_sync
 from username_hunter import hunt_username_async, get_catalog_summary
 from email_osint import analyze_email_async
 from domain_recon import recon_target_async, normalize_target
+from graph_pivot import run_pivot_transform
 
 # -----------------------------
 # AI Correlation Module
@@ -1973,6 +1974,36 @@ def osint_domain_recon():
         print(f"MongoDB save error for Domain Recon: {e}")
 
     return jsonify({"status": "success", "result": report}), 200
+
+
+@app.route("/api/graph/pivot", methods=["POST"])
+@require_auth
+def graph_pivot_route():
+    """Execute an interactive live graph pivot transform on any node (username/email/domain/IP/CVE)."""
+    payload = request.get_json() or {}
+    transform = (payload.get("transform") or "").strip()
+    value = (payload.get("value") or "").strip()
+    source_node_id = (payload.get("source_node_id") or "").strip()
+
+    if not transform or not value or not source_node_id:
+        return jsonify({"error": "transform, value, and source_node_id are required"}), 400
+
+    api_keys = get_saved_keys()
+    try:
+        res = run_pivot_transform(transform, value, source_node_id, api_keys=api_keys)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"error": f"Graph pivot failed: {exc}"}), 500
+
+    return jsonify({
+        "status": "success",
+        "transform": res["transform"],
+        "value": res["value"],
+        "summary": res["summary"],
+        "nodes": res["nodes"],
+        "edges": res["edges"],
+    }), 200
 
 
 @app.route("/api/health", methods=["GET"])
