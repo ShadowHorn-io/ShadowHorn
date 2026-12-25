@@ -33,6 +33,15 @@ from graph_pivot import (
     build_username_pivot_graph,
     run_pivot_transform,
 )
+from cases import (
+    create_case,
+    delete_case,
+    get_case,
+    list_cases,
+    render_case_html,
+    render_case_markdown,
+    update_case,
+)
 
 # -----------------------------
 # AI Correlation Module
@@ -2125,6 +2134,81 @@ def graph_pivot_route():
         "nodes": res["nodes"],
         "edges": res["edges"],
     }), 200
+
+
+@app.route("/api/cases", methods=["GET"])
+@require_auth
+def api_list_cases():
+    """List saved investigation cases sorted by most recently updated."""
+    status = request.args.get("status")
+    query = request.args.get("q")
+    limit = int(request.args.get("limit", 50))
+    items = list_cases(data_db["graph_cases"], status=status, query=query, limit=limit)
+    return jsonify({"cases": items}), 200
+
+
+@app.route("/api/cases", methods=["POST"])
+@require_auth
+def api_create_case():
+    """Create and persist a new graph investigation case."""
+    payload = request.get_json() or {}
+    try:
+        doc = create_case(data_db["graph_cases"], payload)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    return jsonify({"status": "success", "case": doc}), 201
+
+
+@app.route("/api/cases/<case_id>", methods=["GET"])
+@require_auth
+def api_get_case(case_id):
+    """Load a full saved investigation case (nodes, positions, edges, trail, notes)."""
+    doc = get_case(data_db["graph_cases"], case_id)
+    if not doc:
+        return jsonify({"error": "Case not found"}), 404
+    return jsonify({"status": "success", "case": doc}), 200
+
+
+@app.route("/api/cases/<case_id>", methods=["PATCH"])
+@require_auth
+def api_update_case(case_id):
+    """Update a saved case's metadata, notes, graph nodes/positions, edges, or trail."""
+    payload = request.get_json() or {}
+    try:
+        doc = update_case(data_db["graph_cases"], case_id, payload)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    if not doc:
+        return jsonify({"error": "Case not found"}), 404
+    return jsonify({"status": "success", "case": doc}), 200
+
+
+@app.route("/api/cases/<case_id>", methods=["DELETE"])
+@require_auth
+def api_delete_case(case_id):
+    """Delete a saved investigation case."""
+    if not delete_case(data_db["graph_cases"], case_id):
+        return jsonify({"error": "Case not found"}), 404
+    return jsonify({"status": "deleted", "id": case_id}), 200
+
+
+@app.route("/api/cases/<case_id>/report", methods=["GET"])
+@require_auth
+def api_case_report(case_id):
+    """Generate a print-ready HTML (PDF) or Markdown dossier for a saved case."""
+    doc = get_case(data_db["graph_cases"], case_id)
+    if not doc:
+        return jsonify({"error": "Case not found"}), 404
+    fmt = (request.args.get("format") or "html").strip().lower()
+    if fmt in ("md", "markdown"):
+        md_text = render_case_markdown(doc)
+        return Response(
+            md_text,
+            mimetype="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="shadowhorn_{case_id}.md"'},
+        )
+    html_text = render_case_html(doc)
+    return Response(html_text, mimetype="text/html; charset=utf-8")
 
 
 @app.route("/api/health", methods=["GET"])

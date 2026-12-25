@@ -35,6 +35,7 @@ const Dashboard = () => {
   const [profiles, setProfiles] = useState(null);
   const [tiSummary, setTiSummary] = useState(null);
   const [recentRecon, setRecentRecon] = useState([]);
+  const [savedCases, setSavedCases] = useState([]);
   const [profileFilter, setProfileFilter] = useState("");
 
   useEffect(() => {
@@ -52,7 +53,25 @@ const Dashboard = () => {
       .then((r) => r.json())
       .then((d) => setRecentRecon(d.runs || []))
       .catch(() => {});
+    authFetch("/api/cases?limit=12")
+      .then((r) => r.json())
+      .then((d) => setSavedCases(d.cases || []))
+      .catch(() => {});
   }, []);
+
+  const openCaseReport = async (caseId) => {
+    try {
+      const res = await authFetch(`/api/cases/${encodeURIComponent(caseId)}/report?format=html`);
+      if (!res.ok) return;
+      const htmlText = await res.text();
+      const blob = new Blob([htmlText], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank", "noopener,noreferrer");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch {
+      // ignore
+    }
+  };
 
   const totalDocs = summary?.collections
     ? Object.values(summary.collections).reduce((sum, v) => sum + (v?.count || 0), 0)
@@ -148,14 +167,14 @@ const Dashboard = () => {
             </div>
 
             <div className="p-4">
-              <div className={`text-[12px] font-medium ${mutedCls}`}>Correlations</div>
+              <div className={`text-[12px] font-medium ${mutedCls}`}>Saved Cases</div>
               <div className="text-2xl font-semibold tabular-nums mt-1.5">
-                {summary?.correlation?.count ?? "—"}
+                {savedCases.length}
               </div>
               <div className={`text-[12px] mt-1 truncate ${mutedCls}`}>
-                {summary?.correlation?.last?.identifier
-                  ? `Latest: ${summary.correlation.last.identifier}`
-                  : "No runs yet"}
+                {savedCases[0]?.title
+                  ? `Latest: ${savedCases[0].title}`
+                  : "No saved graph cases yet"}
               </div>
             </div>
 
@@ -191,6 +210,96 @@ const Dashboard = () => {
                 {status ? `${configuredApis}/${apiList.length} optional API keys set` : "Checking connectors..."}
               </div>
             </div>
+          </div>
+
+          {/* Saved Investigation Cases */}
+          <div className="app-surface rounded-lg">
+            <div className={`px-4 py-3 border-b flex items-center justify-between ${borderCls}`}>
+              <div className="flex items-center gap-2">
+                <h2 className="text-[14px] font-semibold">Investigation Cases</h2>
+                <span className={`text-[12px] font-mono tabular-nums ${mutedCls}`}>
+                  ({savedCases.length})
+                </span>
+              </div>
+              <button
+                onClick={() => navigate("/node-visualization")}
+                className={`text-[12px] font-medium cursor-pointer transition ${
+                  isDark ? "text-zinc-400 hover:text-zinc-100" : "text-zinc-600 hover:text-zinc-950"
+                }`}
+              >
+                New Graph Case &rarr;
+              </button>
+            </div>
+
+            {savedCases.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[13px]">
+                  <thead>
+                    <tr className={`border-b text-[11px] font-medium ${borderCls} ${mutedCls}`}>
+                      <th className="py-2.5 px-4">Case Title</th>
+                      <th className="py-2.5 px-3">Status</th>
+                      <th className="py-2.5 px-3">Severity</th>
+                      <th className="py-2.5 px-3">Graph Size</th>
+                      <th className="py-2.5 px-3">Updated</th>
+                      <th className="py-2.5 px-4 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className={`divide-y ${isDark ? "divide-[#20222b]" : "divide-zinc-100"}`}>
+                    {savedCases.slice(0, 6).map((c) => (
+                      <tr key={c.id} className={`transition ${subtleRowHover}`}>
+                        <td className="py-2.5 px-4 font-medium max-w-[260px] truncate">{c.title}</td>
+                        <td className={`py-2.5 px-3 text-[12px] capitalize ${mutedCls}`}>
+                          {(c.status || "open").replace("_", " ")}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <span
+                            className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium capitalize border ${
+                              SEVERITY_BADGE[c.severity] || "bg-zinc-500/15 text-zinc-400 border-zinc-500/25"
+                            }`}
+                          >
+                            {c.severity || "medium"}
+                          </span>
+                        </td>
+                        <td className={`py-2.5 px-3 text-[12px] font-mono tabular-nums ${mutedCls}`}>
+                          {c.node_count} nodes · {c.edge_count} links
+                        </td>
+                        <td className={`py-2.5 px-3 text-[12px] font-mono tabular-nums ${mutedCls}`}>
+                          {c.updated_at ? new Date(c.updated_at).toLocaleDateString() : "—"}
+                        </td>
+                        <td className="py-2.5 px-4 text-right space-x-3 whitespace-nowrap">
+                          <button
+                            onClick={() => openCaseReport(c.id)}
+                            className={`text-[12px] font-medium cursor-pointer ${mutedCls} hover:underline`}
+                          >
+                            PDF / HTML
+                          </button>
+                          <button
+                            onClick={() => navigate(`/node-visualization?case=${encodeURIComponent(c.id)}`)}
+                            className="text-[12px] font-medium text-blue-400 hover:underline cursor-pointer"
+                          >
+                            Resume &rarr;
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="p-6 flex flex-wrap items-center justify-between gap-4">
+                <p className={`text-[13px] ${mutedCls}`}>
+                  No saved cases yet. Pivot a target on the Entity Graph and click <strong>Save as Case</strong> to preserve your graph, analyst notes, and exportable PDF/HTML report.
+                </p>
+                <button
+                  onClick={() => navigate("/node-visualization?seed=torvalds")}
+                  className={`h-8 px-3 rounded-md border text-[12px] font-medium cursor-pointer ${
+                    isDark ? "border-[#262934] text-zinc-300 hover:bg-white/[0.04]" : "border-zinc-200 text-zinc-700 hover:bg-zinc-50"
+                  }`}
+                >
+                  Start sample case (@torvalds)
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Recent Recon Investigations (Flows directly into Graph & Recon) */}

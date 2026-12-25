@@ -189,7 +189,6 @@ function getNodePivotActions(node) {
     });
   }
 
-  // Deduplicate by transform+value
   const seen = new Set();
   return actions.filter((a) => {
     const k = `${a.transform}:${a.value}`;
@@ -200,6 +199,9 @@ function getNodePivotActions(node) {
 }
 
 function getLayoutConfig(name) {
+  if (name === "preset") {
+    return { name: "preset", animate: false, fit: true, padding: 45 };
+  }
   if (name === "concentric") {
     return {
       name: "concentric",
@@ -247,32 +249,55 @@ const NodeVisualization = () => {
   const { theme } = useContext(ThemeContext);
   const isDark = theme === "dark";
   const navigate = useNavigate();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const cyRef = useRef(null);
   const lastDeepLinkRef = useRef("");
 
-  // Graph elements (nodes + edges)
+  // Graph state
   const [elements, setElements] = useState([]);
   const [layoutName, setLayoutName] = useState("cose");
   const [selectedNode, setSelectedNode] = useState(null);
+  const [inspectorTab, setInspectorTab] = useState("entity");
   const [nodeSearch, setNodeSearch] = useState("");
   const [hiddenTypes, setHiddenTypes] = useState(new Set());
 
-  // Seed & loader state
+  // Persistent Case state
+  const [activeCaseId, setActiveCaseId] = useState(null);
+  const [caseTitle, setCaseTitle] = useState("Untitled Investigation");
+  const [caseDescription, setCaseDescription] = useState("");
+  const [caseStatus, setCaseStatus] = useState("open");
+  const [caseSeverity, setCaseSeverity] = useState("medium");
+  const [caseTagsText, setCaseTagsText] = useState("");
+  const [caseNotes, setCaseNotes] = useState("");
+  const [saveState, setSaveState] = useState("idle"); // idle | dirty | saving | saved
+  const [savedCases, setSavedCases] = useState([]);
+
+  // Seed & source lists
   const [seedInput, setSeedInput] = useState("");
   const [recentRecon, setRecentRecon] = useState([]);
   const [ctiInvestigations, setCtiInvestigations] = useState([]);
   const [correlations, setCorrelations] = useState([]);
-  const [activeSourceLabel, setActiveSourceLabel] = useState("");
 
   // Execution state
   const [busyMessage, setBusyMessage] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [trail, setTrail] = useState([]);
 
+  const refreshSavedCases = useCallback(() => {
+    authFetch("/api/cases?limit=40")
+      .then((r) => r.json())
+      .then((d) => setSavedCases(d.cases || []))
+      .catch(() => {});
+  }, []);
+
   const pushTrail = useCallback((entry) => {
-    setTrail((prev) => [{ ...entry, time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }) }, ...prev].slice(0, 30));
+    const stamped = {
+      ...entry,
+      time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+    };
+    setTrail((prev) => [stamped, ...prev].slice(0, 60));
+    return stamped;
   }, []);
 
   const runLayout = useCallback((name) => {
@@ -284,11 +309,110 @@ const NodeVisualization = () => {
       } catch {
         // ignore
       }
-    }, 40);
+    }, 45);
   }, []);
+
+  // Serialize current Cytoscape elements (including x/y node positions)
+  const snapshotGraph = useCallback(
+    (overrideElements) => {
+      const source = overrideElements || elements;
+      const cy = cyRef.current;
+      const posMap = new Map();
+      if (cy) {
+        cy.nodes().forEach((n) => {
+          const p = n.position();
+          if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+            posMap.set(n.id(), { x: Math.round(p.x), y: Math.round(p.y) });
+          }
+        });
+      }
+      const nodes = [];
+      const edges = [];
+      for (const el of source) {
+        if (el.data?.source) {
+          edges.push({ data: el.data });
+        } else if (el.data?.id) {
+          const pos = posMap.get(el.data.id) || el.position;
+          nodes.push(pos ? { data: el.data, position: pos } : { data: el.data });
+        }
+      }
+      return { nodes, edges };
+    },
+    [elements]
+  );
+
+  // Persist active case (create or update)
+  const saveActiveCase = useCallback(
+    async (overrides = {}) => {
+      const titleToUse = (overrides.title ?? caseTitle).trim() || "Untitled Investigation";
+      const { nodes, edges } = snapshotGraph(overrides.elements);
+      const payload = {
+        title: titleToUse,
+        description: overrides.description ?? caseDescription,
+        status: overrides.status ?? caseStatus,
+        severity: overrides.severity ?? caseSeverity,
+        tags: (overrides.tagsText ?? caseTagsText)
+          .split(",")
+          .map((t) => t.trim())
+          .filter(Boolean),
+        notes: overrides.notes ?? caseNotes,
+        nodes,
+        edges,
+        trail: overrides.trail ?? trail,
+      };
+
+      setSaveState("saving");
+      setErrorMsg("");
+      try {
+        const targetCaseId = overrides.caseId !== undefined ? overrides.caseId : activeCaseId;
+        const url = targetCaseId ? `/api/cases/${encodeURIComponent(targetCaseId)}` : "/api/cases";
+        const method = targetCaseId ? "PATCH" : "POST";
+        const res = await authFetch(url, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setErrorMsg(data.error || "Failed to save case");
+          setSaveState("dirty");
+          return null;
+        }
+        const saved = data.case;
+        setActiveCaseId(saved.id);
+        setCaseTitle(saved.title);
+        setSaveState("saved");
+        refreshSavedCases();
+        if (!targetCaseId) {
+          lastDeepLinkRef.current = `case::${saved.id}`;
+          setSearchParams({ case: saved.id }, { replace: true });
+        }
+        return saved;
+      } catch {
+        setErrorMsg("Unable to reach backend to save case");
+        setSaveState("dirty");
+        return null;
+      }
+    },
+    [
+      activeCaseId,
+      caseTitle,
+      caseDescription,
+      caseStatus,
+      caseSeverity,
+      caseTagsText,
+      caseNotes,
+      trail,
+      snapshotGraph,
+      refreshSavedCases,
+      setSearchParams,
+    ]
+  );
 
   // Load saved sources lists on mount
   useEffect(() => {
+    refreshSavedCases();
+
     authFetch("/api/osint/recent?limit=25")
       .then((r) => r.json())
       .then((d) => setRecentRecon(d.runs || []))
@@ -308,11 +432,86 @@ const NodeVisualization = () => {
         setCorrelations(list);
       })
       .catch(() => {});
-  }, []);
+  }, [refreshSavedCases]);
 
-  // Merge new nodes/edges into graph deduplicated
+  // Load a persisted Case from MongoDB
+  const loadSavedCase = useCallback(
+    async (caseId) => {
+      setBusyMessage("Loading saved investigation case...");
+      setErrorMsg("");
+      try {
+        const res = await authFetch(`/api/cases/${encodeURIComponent(caseId)}`);
+        const data = await res.json();
+        if (!res.ok || !data.case) {
+          setErrorMsg(data.error || "Case not found");
+          return;
+        }
+        const c = data.case;
+        setActiveCaseId(c.id);
+        setCaseTitle(c.title || "Untitled Investigation");
+        setCaseDescription(c.description || "");
+        setCaseStatus(c.status || "open");
+        setCaseSeverity(c.severity || "medium");
+        setCaseTagsText((c.tags || []).join(", "));
+        setCaseNotes(c.notes || "");
+        setTrail(c.trail || []);
+        setSelectedNode(null);
+
+        const restoredNodes = (c.nodes || []).map((n) => {
+          const d = n.data || n;
+          const obj = { data: { ...d, effType: d.effType || getEffectiveType(d) } };
+          if (n.position && Number.isFinite(n.position.x) && Number.isFinite(n.position.y)) {
+            obj.position = n.position;
+          }
+          return obj;
+        });
+        const restoredEdges = (c.edges || []).map((e) => ({ data: e.data || e }));
+        const hasPositions = restoredNodes.length > 0 && restoredNodes.every((n) => !!n.position);
+
+        setElements([...restoredNodes, ...restoredEdges]);
+        setSaveState("saved");
+        runLayout(hasPositions ? "preset" : layoutName);
+        lastDeepLinkRef.current = `case::${c.id}`;
+        setSearchParams({ case: c.id }, { replace: true });
+      } catch {
+        setErrorMsg("Failed to load saved case");
+      } finally {
+        setBusyMessage("");
+      }
+    },
+    [layoutName, runLayout, setSearchParams]
+  );
+
+  // Delete active Case
+  const handleDeleteCase = async () => {
+    if (!activeCaseId) return;
+    if (!window.confirm(`Delete case "${caseTitle}" permanently?`)) return;
+    try {
+      const res = await authFetch(`/api/cases/${encodeURIComponent(activeCaseId)}`, { method: "DELETE" });
+      if (res.ok) {
+        setActiveCaseId(null);
+        setCaseTitle("Untitled Investigation");
+        setCaseDescription("");
+        setCaseStatus("open");
+        setCaseSeverity("medium");
+        setCaseTagsText("");
+        setCaseNotes("");
+        setElements([]);
+        setTrail([]);
+        setSelectedNode(null);
+        setSaveState("idle");
+        setSearchParams({}, { replace: true });
+        refreshSavedCases();
+      }
+    } catch {
+      setErrorMsg("Failed to delete case");
+    }
+  };
+
+  // Merge new nodes/edges into graph deduplicated and return merged array
   const mergeGraphElements = useCallback(
     (newNodes, newEdges, replace = false) => {
+      let mergedResult = [];
       setElements((prev) => {
         const base = replace ? [] : prev;
         const existingNodeIds = new Set(base.filter((e) => !e.data?.source).map((e) => e.data.id));
@@ -331,14 +530,17 @@ const NodeVisualization = () => {
             additions.push({ data: { ...ed } });
           }
         }
-        return [...base, ...additions];
+        mergedResult = [...base, ...additions];
+        return mergedResult;
       });
+      setSaveState((s) => (s === "saving" ? s : "dirty"));
       runLayout(layoutName);
+      return mergedResult;
     },
     [layoutName, runLayout]
   );
 
-  // Execute live pivot on a node
+  // Execute live pivot on a node (auto-saves if a Case is active!)
   const executePivot = useCallback(
     async (transform, value, sourceNodeId) => {
       setBusyMessage(`Running ${transform.replace("_", " ")} on ${value}...`);
@@ -354,8 +556,13 @@ const NodeVisualization = () => {
           setErrorMsg(data.error || "Pivot failed");
           return false;
         }
-        mergeGraphElements(data.nodes || [], data.edges || [], false);
-        pushTrail({ action: transform.replace("_", " "), target: value, summary: data.summary });
+        const merged = mergeGraphElements(data.nodes || [], data.edges || [], false);
+        const step = pushTrail({ action: transform.replace("_", " "), target: value, summary: data.summary });
+        if (activeCaseId) {
+          setTimeout(() => {
+            saveActiveCase({ elements: merged, trail: [step, ...trail].slice(0, 60) });
+          }, 550);
+        }
         return true;
       } catch {
         setErrorMsg("Unable to reach backend pivot engine");
@@ -364,10 +571,10 @@ const NodeVisualization = () => {
         setBusyMessage("");
       }
     },
-    [mergeGraphElements, pushTrail]
+    [activeCaseId, mergeGraphElements, pushTrail, saveActiveCase, trail]
   );
 
-  // Seed a brand new target directly onto the graph and run its first transform
+  // Seed a brand new target directly onto the graph
   const seedTarget = useCallback(
     async (rawInput, replace = true) => {
       const spec = classifySeedInput(rawInput);
@@ -381,17 +588,25 @@ const NodeVisualization = () => {
         fullIoc: spec.value,
         isRoot: true,
       };
+      if (replace) {
+        setActiveCaseId(null);
+        setCaseTitle(`Investigation: ${spec.label}`);
+        setCaseNotes("");
+        setCaseDescription("");
+        setCaseTagsText("");
+        setTrail([]);
+        setSearchParams({}, { replace: true });
+      }
       setSelectedNode({ ...rootNode, effType: getEffectiveType(rootNode) });
-      setActiveSourceLabel(`Live: ${spec.label}`);
+      setInspectorTab("entity");
       mergeGraphElements([rootNode], [], replace);
       await executePivot(spec.transform, spec.value, rootId);
-      // Refresh recent recon dropdown
       authFetch("/api/osint/recent?limit=25")
         .then((r) => r.json())
         .then((d) => setRecentRecon(d.runs || []))
         .catch(() => {});
     },
-    [executePivot, mergeGraphElements]
+    [executePivot, mergeGraphElements, setSearchParams]
   );
 
   // Load saved Recon run directly from MongoDB
@@ -403,12 +618,17 @@ const NodeVisualization = () => {
         const res = await authFetch(`/api/graph/from-recon/${encodeURIComponent(kind)}/${encodeURIComponent(identifier)}`);
         const data = await res.json();
         if (!res.ok) {
-          // Fallback: live seed if not yet persisted
           await seedTarget(identifier, true);
           return;
         }
-        setActiveSourceLabel(`Recon (${kind}): ${data.target}`);
+        setActiveCaseId(null);
+        setCaseTitle(`Investigation: ${data.target}`);
+        setCaseDescription(`Seeded from saved ${kind} recon`);
+        setCaseNotes("");
+        setCaseTagsText(kind);
+        setTrail([]);
         setSelectedNode({ ...data.root, effType: getEffectiveType(data.root) });
+        setInspectorTab("entity");
         mergeGraphElements(data.nodes || [], data.edges || [], true);
         pushTrail({ action: `loaded ${kind}`, target: data.target, summary: data.summary });
       } catch {
@@ -420,10 +640,9 @@ const NodeVisualization = () => {
     [mergeGraphElements, pushTrail, seedTarget]
   );
 
-  // Load CTI Investigation
   const loadCtiInvestigation = useCallback(
     async (invId, invName) => {
-      setBusyMessage(`Loading threat intel investigation...`);
+      setBusyMessage("Loading threat intel investigation...");
       setErrorMsg("");
       try {
         const url = invId ? `/api/threat-intel/history?limit=40&investigation_id=${encodeURIComponent(invId)}` : "/api/threat-intel/history?limit=30";
@@ -450,7 +669,8 @@ const NodeVisualization = () => {
           });
           edges.push({ id: `e-${rootId}-${nid}`, source: rootId, target: nid, relationship: item.ioc_type || "ioc" });
         });
-        setActiveSourceLabel(`Threat Intel: ${invName || "Recent"}`);
+        setActiveCaseId(null);
+        setCaseTitle(`CTI: ${invName || "Recent"}`);
         setSelectedNode(null);
         mergeGraphElements(nodes, edges, true);
         pushTrail({ action: "loaded CTI", target: invName || "All IOCs", summary: `${items.length} indicators` });
@@ -463,7 +683,6 @@ const NodeVisualization = () => {
     [mergeGraphElements, pushTrail]
   );
 
-  // Load Legacy Correlation
   const loadCorrelation = useCallback(
     async (identifier) => {
       setBusyMessage(`Loading correlation for ${identifier}...`);
@@ -483,7 +702,8 @@ const NodeVisualization = () => {
           target: l.target,
           relationship: l.relationship || "linked",
         }));
-        setActiveSourceLabel(`Correlation: ${identifier}`);
+        setActiveCaseId(null);
+        setCaseTitle(`Correlation: ${identifier}`);
         setSelectedNode(null);
         mergeGraphElements(nodes, edges, true);
         pushTrail({ action: "loaded correlation", target: identifier, summary: `${nodes.length} nodes` });
@@ -496,35 +716,60 @@ const NodeVisualization = () => {
     [mergeGraphElements, pushTrail]
   );
 
-  // Handle URL deep links: ?recon=username&target=torvalds | ?seed=scanme.nmap.org | ?ioc=CVE-...
+  // Open server-rendered HTML/PDF report (auto-saves case first so report always matches current canvas!)
+  const openCaseHtmlReport = async () => {
+    let cid = activeCaseId;
+    if (!cid || saveState === "dirty") {
+      const saved = await saveActiveCase();
+      if (!saved) return;
+      cid = saved.id;
+    }
+    try {
+      const res = await authFetch(`/api/cases/${encodeURIComponent(cid)}/report?format=html`);
+      if (!res.ok) {
+        setErrorMsg("Failed to render HTML report");
+        return;
+      }
+      const htmlText = await res.text();
+      const blob = new Blob([htmlText], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank", "noopener,noreferrer");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch {
+      setErrorMsg("Failed to open case report");
+    }
+  };
+
+  // URL Deep-links: ?case=<id> | ?recon=<kind>&target=<id> | ?seed=<val> | ?ioc=<val>
   useEffect(() => {
+    const cid = searchParams.get("case");
     const reconKind = searchParams.get("recon");
     const target = searchParams.get("target");
     const seed = searchParams.get("seed") || searchParams.get("ioc");
-    const key = `${reconKind || ""}::${target || ""}::${seed || ""}`;
+    const key = cid ? `case::${cid}` : `${reconKind || ""}::${target || ""}::${seed || ""}`;
     if (!key.replace(/:/g, "") || lastDeepLinkRef.current === key) return;
     lastDeepLinkRef.current = key;
 
-    if (reconKind && target) {
+    if (cid) {
+      loadSavedCase(cid);
+    } else if (reconKind && target) {
       loadSavedRecon(reconKind, target);
     } else if (seed) {
       setSeedInput(seed);
       seedTarget(seed, true);
     }
-  }, [searchParams, loadSavedRecon, seedTarget]);
+  }, [searchParams, loadSavedCase, loadSavedRecon, seedTarget]);
 
   // Cytoscape style
   const stylesheet = useMemo(() => {
     const labelColor = isDark ? "#e4e4e7" : "#18181b";
     const edgeColor = isDark ? "#2e313d" : "#d4d4d8";
-    const edgeTextColor = isDark ? "#71717a" : "#71717a";
+    const edgeTextColor = "#71717a";
     const nodeBg = isDark ? "#16181f" : "#ffffff";
 
     const typeRules = Object.entries(TYPE_META).map(([key, meta]) => ({
       selector: `node[effType = "${key}"]`,
-      style: {
-        "border-color": isDark ? meta.color : meta.lightColor,
-      },
+      style: { "border-color": isDark ? meta.color : meta.lightColor },
     }));
 
     return [
@@ -551,13 +796,7 @@ const NodeVisualization = () => {
       ...typeRules,
       {
         selector: "node[?isRoot]",
-        style: {
-          width: 42,
-          height: 42,
-          "border-width": 3,
-          "font-size": "12px",
-          "font-weight": 600,
-        },
+        style: { width: 42, height: 42, "border-width": 3, "font-size": "12px", "font-weight": 600 },
       },
       {
         selector: "edge",
@@ -579,37 +818,22 @@ const NodeVisualization = () => {
       },
       {
         selector: "node:selected",
-        style: {
-          "border-width": 3.5,
-          "background-color": isDark ? "#232634" : "#f4f4f5",
-        },
+        style: { "border-width": 3.5, "background-color": isDark ? "#232634" : "#f4f4f5" },
       },
-      {
-        selector: ".dimmed",
-        style: {
-          opacity: 0.18,
-        },
-      },
+      { selector: ".dimmed", style: { opacity: 0.18 } },
       {
         selector: ".highlighted",
-        style: {
-          opacity: 1,
-          "line-color": "#3b82f6",
-          "target-arrow-color": "#3b82f6",
-          width: 2,
-        },
+        style: { opacity: 1, "line-color": "#3b82f6", "target-arrow-color": "#3b82f6", width: 2 },
       },
     ];
   }, [isDark]);
 
-  // Apply search / type visibility filters on Cytoscape instance
   useEffect(() => {
     const cy = cyRef.current;
     if (!cy) return;
     cy.batch(() => {
       cy.nodes().forEach((n) => {
-        const eff = n.data("effType");
-        const hidden = hiddenTypes.has(eff);
+        const hidden = hiddenTypes.has(n.data("effType"));
         n.style("display", hidden ? "none" : "element");
       });
       cy.elements().removeClass("dimmed highlighted");
@@ -635,6 +859,7 @@ const NodeVisualization = () => {
     cy.on("tap", "node", (evt) => {
       const node = evt.target;
       setSelectedNode(node.data());
+      setInspectorTab("entity");
       cy.elements().removeClass("dimmed highlighted");
       const hood = node.closedNeighborhood();
       cy.elements().not(hood).addClass("dimmed");
@@ -646,6 +871,10 @@ const NodeVisualization = () => {
         setSelectedNode(null);
         cy.elements().removeClass("dimmed highlighted");
       }
+    });
+
+    cy.on("dragfree", "node", () => {
+      setSaveState((s) => (s === "saved" ? "dirty" : s));
     });
   }, []);
 
@@ -689,24 +918,24 @@ const NodeVisualization = () => {
   };
 
   const exportMarkdownDossier = () => {
-    const nodes = elements.filter((e) => !e.data?.source).map((e) => e.data);
-    const edges = elements.filter((e) => !!e.data?.source).map((e) => e.data);
+    const { nodes, edges } = snapshotGraph();
     const byType = {};
-    nodes.forEach((n) => {
+    nodes.forEach(({ data: n }) => {
       const k = TYPE_META[n.effType]?.label || n.effType || "Entity";
       if (!byType[k]) byType[k] = [];
       byType[k].push(n);
     });
-
     const lines = [
-      `# ShadowHorn Investigation Dossier`,
+      `# ShadowHorn Case Dossier: ${caseTitle}`,
       ``,
-      `- **Scope:** ${activeSourceLabel || "Interactive Graph"}`,
-      `- **Generated:** ${new Date().toISOString()}`,
+      `- **Status:** ${caseStatus} | **Severity:** ${caseSeverity}`,
       `- **Entities:** ${nodes.length} nodes, ${edges.length} relationships`,
+      `- **Exported:** ${new Date().toISOString()}`,
       ``,
     ];
-
+    if (caseNotes.trim()) {
+      lines.push(`## Analyst Notes`, ``, caseNotes.trim(), ``);
+    }
     if (trail.length > 0) {
       lines.push(`## Investigation Trail`, ``);
       [...trail].reverse().forEach((t) => {
@@ -714,7 +943,6 @@ const NodeVisualization = () => {
       });
       lines.push(``);
     }
-
     lines.push(`## Discovered Entities`, ``);
     Object.entries(byType).forEach(([group, list]) => {
       lines.push(`### ${group} (${list.length})`, ``);
@@ -724,29 +952,11 @@ const NodeVisualization = () => {
       });
       lines.push(``);
     });
-
     const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `shadowhorn_dossier_${Date.now()}.md`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const exportJson = () => {
-    const payload = {
-      scope: activeSourceLabel,
-      exported_at: new Date().toISOString(),
-      trail,
-      nodes: elements.filter((e) => !e.data?.source).map((e) => e.data),
-      edges: elements.filter((e) => !!e.data?.source).map((e) => e.data),
-    };
-    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `shadowhorn_graph_${Date.now()}.json`;
+    a.download = `shadowhorn_case_${activeCaseId || Date.now()}.md`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -772,9 +982,116 @@ const NodeVisualization = () => {
       <div className="flex-1 flex flex-col px-6 py-4 overflow-hidden min-h-0">
         <Topbar />
 
-        {/* Unified Investigation Toolbar */}
+        {/* Persistent Case Metadata Bar */}
+        <div className={`app-surface rounded-lg px-3.5 py-2 mb-3 flex flex-wrap items-center justify-between gap-2.5 shrink-0`}>
+          <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[240px]">
+            <input
+              type="text"
+              value={caseTitle}
+              onChange={(e) => {
+                setCaseTitle(e.target.value);
+                setSaveState("dirty");
+              }}
+              placeholder="Case title..."
+              className={`h-7 px-2 rounded border border-transparent hover:border-zinc-700/60 focus:border-zinc-500 bg-transparent text-[13px] font-semibold min-w-[200px] flex-1 max-w-sm focus:outline-none`}
+            />
+
+            <select
+              value={caseStatus}
+              onChange={(e) => {
+                setCaseStatus(e.target.value);
+                setSaveState("dirty");
+              }}
+              className={`h-7 px-2 rounded-md border text-[11px] font-medium focus:outline-none cursor-pointer ${inputCls}`}
+            >
+              <option value="open">Status: Open</option>
+              <option value="in_progress">Status: In Progress</option>
+              <option value="closed">Status: Closed</option>
+            </select>
+
+            <select
+              value={caseSeverity}
+              onChange={(e) => {
+                setCaseSeverity(e.target.value);
+                setSaveState("dirty");
+              }}
+              className={`h-7 px-2 rounded-md border text-[11px] font-medium focus:outline-none cursor-pointer ${inputCls}`}
+            >
+              <option value="info">Severity: Info</option>
+              <option value="low">Severity: Low</option>
+              <option value="medium">Severity: Medium</option>
+              <option value="high">Severity: High</option>
+              <option value="critical">Severity: Critical</option>
+            </select>
+
+            {activeCaseId && (
+              <span className={`text-[11px] font-mono hidden xl:inline ${mutedCls}`}>{activeCaseId}</span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {saveState !== "idle" && (
+              <span className={`text-[11px] flex items-center gap-1.5 ${mutedCls}`}>
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    saveState === "saved"
+                      ? "bg-emerald-500"
+                      : saveState === "saving"
+                      ? "bg-blue-400"
+                      : "bg-amber-400"
+                  }`}
+                />
+                {saveState === "saved" ? "Saved" : saveState === "saving" ? "Saving..." : "Unsaved"}
+              </span>
+            )}
+
+            <button
+              onClick={() => saveActiveCase()}
+              disabled={nodeCount === 0 || saveState === "saving"}
+              className={`h-7 px-3 rounded-md text-[12px] font-medium cursor-pointer transition ${primaryBtnCls}`}
+            >
+              {activeCaseId ? "Save Case" : "Save as Case"}
+            </button>
+
+            <button
+              onClick={openCaseHtmlReport}
+              disabled={nodeCount === 0}
+              className={`h-7 px-2.5 rounded-md border text-[12px] font-medium cursor-pointer disabled:opacity-40 ${secondaryBtnCls}`}
+              title="Open print-ready HTML / PDF intelligence case report"
+            >
+              PDF / HTML Report
+            </button>
+
+            <button
+              onClick={exportMarkdownDossier}
+              disabled={nodeCount === 0}
+              className={`h-7 px-2.5 rounded-md border text-[12px] font-medium cursor-pointer disabled:opacity-40 ${secondaryBtnCls}`}
+            >
+              .md
+            </button>
+
+            <button
+              onClick={exportPng}
+              disabled={nodeCount === 0}
+              className={`h-7 px-2.5 rounded-md border text-[12px] font-medium cursor-pointer disabled:opacity-40 ${secondaryBtnCls}`}
+            >
+              PNG
+            </button>
+
+            {activeCaseId && (
+              <button
+                onClick={handleDeleteCase}
+                className="h-7 px-2 rounded-md border border-red-500/25 text-red-400 hover:bg-red-500/10 text-[12px] cursor-pointer"
+                title="Delete saved case"
+              >
+                Delete
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Seed & Source Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3 shrink-0">
-          {/* Live Seed Input */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -798,7 +1115,6 @@ const NodeVisualization = () => {
             </button>
           </form>
 
-          {/* Load Saved Source Dropdown + Canvas Actions */}
           <div className="flex flex-wrap items-center gap-2">
             <select
               value=""
@@ -806,13 +1122,23 @@ const NodeVisualization = () => {
                 const val = e.target.value;
                 if (!val) return;
                 const [srcType, a, b] = val.split("::");
-                if (srcType === "recon") loadSavedRecon(a, b);
+                if (srcType === "case") loadSavedCase(a);
+                else if (srcType === "recon") loadSavedRecon(a, b);
                 else if (srcType === "cti") loadCtiInvestigation(a, b);
                 else if (srcType === "corr") loadCorrelation(a);
               }}
-              className={`h-8 px-2.5 rounded-md border text-[12px] max-w-[220px] focus:outline-none cursor-pointer ${inputCls}`}
+              className={`h-8 px-2.5 rounded-md border text-[12px] max-w-[240px] focus:outline-none cursor-pointer ${inputCls}`}
             >
-              <option value="">Load saved investigation...</option>
+              <option value="">Open saved case or recon...</option>
+              {savedCases.length > 0 && (
+                <optgroup label="Saved Cases">
+                  {savedCases.map((c) => (
+                    <option key={`case-${c.id}`} value={`case::${c.id}::`}>
+                      [Case] {c.title} ({c.node_count} nodes)
+                    </option>
+                  ))}
+                </optgroup>
+              )}
               {recentRecon.length > 0 && (
                 <optgroup label="Saved Recon Runs">
                   {recentRecon.map((r) => (
@@ -868,43 +1194,24 @@ const NodeVisualization = () => {
               Fit
             </button>
 
-            <button
-              onClick={exportMarkdownDossier}
-              disabled={nodeCount === 0}
-              className={`h-8 px-2.5 rounded-md border text-[12px] font-medium cursor-pointer disabled:opacity-40 ${secondaryBtnCls}`}
-              title="Export complete Markdown intelligence dossier"
-            >
-              Dossier (.md)
-            </button>
-
-            <button
-              onClick={exportPng}
-              disabled={nodeCount === 0}
-              className={`h-8 px-2.5 rounded-md border text-[12px] font-medium cursor-pointer disabled:opacity-40 ${secondaryBtnCls}`}
-            >
-              PNG
-            </button>
-
-            <button
-              onClick={exportJson}
-              disabled={nodeCount === 0}
-              className={`h-8 px-2.5 rounded-md border text-[12px] font-medium cursor-pointer disabled:opacity-40 ${secondaryBtnCls}`}
-            >
-              JSON
-            </button>
-
             {nodeCount > 0 && (
               <button
                 onClick={() => {
                   setElements([]);
                   setSelectedNode(null);
                   setTrail([]);
-                  setActiveSourceLabel("");
+                  setActiveCaseId(null);
+                  setCaseTitle("Untitled Investigation");
+                  setCaseNotes("");
+                  setCaseDescription("");
+                  setCaseTagsText("");
+                  setSaveState("idle");
                   setErrorMsg("");
+                  setSearchParams({}, { replace: true });
                 }}
                 className={`h-8 px-2.5 rounded-md border text-[12px] font-medium cursor-pointer ${secondaryBtnCls}`}
               >
-                Clear
+                New Blank
               </button>
             )}
           </div>
@@ -930,15 +1237,14 @@ const NodeVisualization = () => {
           </div>
         )}
 
-        {/* Main Workspace Split: Canvas + Right Inspector */}
+        {/* Main Workspace Split */}
         <div className="flex-1 flex gap-4 min-h-0 overflow-hidden">
-          {/* Graph Canvas Container */}
+          {/* Graph Canvas */}
           <div
             className={`flex-1 relative rounded-lg border overflow-hidden min-w-0 ${borderCls} ${
               isDark ? "bg-[#0b0c10]" : "bg-[#f8f8fa]"
             }`}
           >
-            {/* Top-left floating filter & counters */}
             {nodeCount > 0 && (
               <div className="absolute top-3 left-3 right-3 z-10 flex flex-wrap items-center justify-between gap-2 pointer-events-none">
                 <div className="flex items-center gap-2 pointer-events-auto">
@@ -958,7 +1264,6 @@ const NodeVisualization = () => {
                   </span>
                 </div>
 
-                {/* Clickable Legend Filters */}
                 <div className="flex flex-wrap gap-1 pointer-events-auto">
                   {Object.entries(presentTypes).map(([t, count]) => {
                     const meta = TYPE_META[t] || TYPE_META.activity;
@@ -975,9 +1280,7 @@ const NodeVisualization = () => {
                           })
                         }
                         className={`flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[11px] cursor-pointer transition ${
-                          hidden
-                            ? "opacity-40 line-through"
-                            : ""
+                          hidden ? "opacity-40 line-through" : ""
                         } ${isDark ? "bg-[#111217]/95 border-[#20222b] text-zinc-300" : "bg-white/95 border-zinc-200 text-zinc-700"}`}
                       >
                         <span
@@ -993,58 +1296,70 @@ const NodeVisualization = () => {
               </div>
             )}
 
-            {/* Empty Onboarding State */}
             {nodeCount === 0 && !busyMessage ? (
-              <div className="absolute inset-0 flex items-center justify-center p-6">
-                <div className="max-w-lg w-full text-center space-y-5">
-                  <div className="space-y-1.5">
-                    <h2 className="text-base font-semibold">Interactive Investigation Graph</h2>
+              <div className="absolute inset-0 flex items-center justify-center p-6 overflow-auto">
+                <div className="max-w-xl w-full space-y-5">
+                  <div className="text-center space-y-1.5">
+                    <h2 className="text-base font-semibold">Investigation Graph</h2>
                     <p className={`text-[13px] leading-relaxed ${mutedCls}`}>
-                      Start with a single username, email, domain, IP, or CVE. Click any discovered node to pivot live across platforms, breaches, subdomains, ports, and vulnerabilities.
+                      Seed any username, email, domain, IP, or CVE to expand connected entities live — then save your graph, notes, and trail as a persistent Case.
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2 text-left">
-                    {[
-                      { label: "@torvalds", desc: "Username → 126+ sites & emails", val: "torvalds" },
-                      { label: "scanme.nmap.org", desc: "Domain → IPs, ports, CVEs, TLS", val: "scanme.nmap.org" },
-                      { label: "torvalds@linux-foundation.org", desc: "Email → DNS, PGP, breaches", val: "torvalds@linux-foundation.org" },
-                      { label: "CVE-2021-44228", desc: "CVE → CISA KEV & FIRST EPSS", val: "CVE-2021-44228" },
-                    ].map((sample) => (
-                      <button
-                        key={sample.val}
-                        onClick={() => {
-                          setSeedInput(sample.val);
-                          seedTarget(sample.val, true);
-                        }}
-                        className={`p-3 rounded-lg border text-left transition cursor-pointer ${
-                          isDark
-                            ? "bg-[#111217] border-[#20222b] hover:border-[#2e313d]"
-                            : "bg-white border-zinc-200 hover:border-zinc-300"
-                        }`}
-                      >
-                        <div className="font-mono text-[12px] font-medium truncate">{sample.label}</div>
-                        <div className={`text-[11px] mt-0.5 ${mutedCls}`}>{sample.desc}</div>
-                      </button>
-                    ))}
-                  </div>
-
-                  {recentRecon.length > 0 && (
-                    <div className={`pt-4 border-t text-left ${borderCls}`}>
-                      <div className={`text-[11px] font-medium mb-2 ${mutedCls}`}>Or open a saved Recon run:</div>
-                      <div className="flex flex-wrap gap-1.5">
-                        {recentRecon.slice(0, 6).map((r) => (
+                  {savedCases.length > 0 && (
+                    <div className="space-y-2">
+                      <div className={`text-[11px] font-medium ${mutedCls}`}>Resume a Saved Case</div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {savedCases.slice(0, 4).map((c) => (
                           <button
-                            key={`${r.kind}-${r.identifier}`}
-                            onClick={() => loadSavedRecon(r.kind, r.identifier)}
-                            className={`px-2.5 py-1 rounded-md border text-[11px] font-mono cursor-pointer ${secondaryBtnCls}`}
+                            key={c.id}
+                            onClick={() => loadSavedCase(c.id)}
+                            className={`p-3 rounded-lg border text-left transition cursor-pointer ${
+                              isDark
+                                ? "bg-[#111217] border-[#20222b] hover:border-[#2e313d]"
+                                : "bg-white border-zinc-200 hover:border-zinc-300"
+                            }`}
                           >
-                            {r.target}
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[13px] font-medium truncate">{c.title}</span>
+                              <span className={`text-[10px] font-mono uppercase ${mutedCls}`}>{c.severity}</span>
+                            </div>
+                            <div className={`text-[11px] font-mono mt-1 ${mutedCls}`}>
+                              {c.node_count} nodes · {c.edge_count} links · {c.status}
+                            </div>
                           </button>
                         ))}
                       </div>
                     </div>
                   )}
+
+                  <div className="space-y-2">
+                    <div className={`text-[11px] font-medium ${mutedCls}`}>Start a Live Investigation</div>
+                    <div className="grid grid-cols-2 gap-2 text-left">
+                      {[
+                        { label: "@torvalds", desc: "Username → 126+ sites & email", val: "torvalds" },
+                        { label: "scanme.nmap.org", desc: "Domain → IPs, ports, CVEs, TLS", val: "scanme.nmap.org" },
+                        { label: "torvalds@linux-foundation.org", desc: "Email → DNS, PGP, breaches", val: "torvalds@linux-foundation.org" },
+                        { label: "CVE-2021-44228", desc: "CVE → CISA KEV & FIRST EPSS", val: "CVE-2021-44228" },
+                      ].map((sample) => (
+                        <button
+                          key={sample.val}
+                          onClick={() => {
+                            setSeedInput(sample.val);
+                            seedTarget(sample.val, true);
+                          }}
+                          className={`p-3 rounded-lg border text-left transition cursor-pointer ${
+                            isDark
+                              ? "bg-[#111217] border-[#20222b] hover:border-[#2e313d]"
+                              : "bg-white border-zinc-200 hover:border-zinc-300"
+                          }`}
+                        >
+                          <div className="font-mono text-[12px] font-medium truncate">{sample.label}</div>
+                          <div className={`text-[11px] mt-0.5 ${mutedCls}`}>{sample.desc}</div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -1058,219 +1373,267 @@ const NodeVisualization = () => {
             )}
           </div>
 
-          {/* Right Inspector & Live Pivot Drawer */}
-          <aside className="w-[330px] shrink-0 app-surface rounded-lg flex flex-col overflow-hidden">
-            {selectedNode ? (
-              <>
-                <div className={`px-4 py-3 border-b flex items-start justify-between gap-2 ${borderCls}`}>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5 mb-1">
-                      <span
-                        className="w-2 h-2 rounded-full shrink-0"
-                        style={{
-                          backgroundColor:
-                            (isDark
-                              ? TYPE_META[selectedNode.effType]?.color
-                              : TYPE_META[selectedNode.effType]?.lightColor) || "#71717a",
-                        }}
-                      />
-                      <span className={`text-[11px] font-medium ${mutedCls}`}>
-                        {TYPE_META[selectedNode.effType]?.label || "Entity"}
-                      </span>
-                    </div>
-                    <h3 className="font-mono text-[13px] font-semibold break-all">
-                      {selectedNode.fullIoc || selectedNode.label}
-                    </h3>
-                  </div>
-                  <button
-                    onClick={() => {
-                      setSelectedNode(null);
-                      cyRef.current?.elements().removeClass("dimmed highlighted");
-                    }}
-                    className={`p-1 rounded cursor-pointer ${mutedCls} hover:text-zinc-200`}
-                    title="Close inspector"
-                  >
-                    ✕
-                  </button>
-                </div>
+          {/* Right Inspector: Entity | Notes | Trail */}
+          <aside className="w-[340px] shrink-0 app-surface rounded-lg flex flex-col overflow-hidden">
+            {/* Inspector Tabs */}
+            <div className={`px-3 pt-2 border-b flex items-center gap-4 ${borderCls}`}>
+              {[
+                { id: "entity", label: "Entity" },
+                { id: "notes", label: "Case Notes" },
+                { id: "trail", label: `Trail (${trail.length})` },
+              ].map((t) => (
+                <button
+                  key={t.id}
+                  onClick={() => setInspectorTab(t.id)}
+                  className={`pb-2 text-[12px] font-medium border-b-2 transition cursor-pointer ${
+                    inspectorTab === t.id
+                      ? isDark
+                        ? "border-zinc-100 text-zinc-100"
+                        : "border-zinc-900 text-zinc-900"
+                      : `border-transparent ${mutedCls}`
+                  }`}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
 
-                <div className="flex-1 overflow-y-auto p-4 space-y-5 text-[12px]">
-                  {/* 1-Click Live Pivots */}
-                  {pivotActions.length > 0 && (
-                    <div className="space-y-2">
-                      <div className={`text-[11px] font-medium ${mutedCls}`}>Live Graph Pivots</div>
-                      <div className="space-y-1.5">
-                        {pivotActions.map((act) => (
-                          <button
-                            key={act.id}
-                            disabled={!!busyMessage}
-                            onClick={() => executePivot(act.transform, act.value, selectedNode.id)}
-                            className={`w-full px-3 py-2 rounded-md border text-left transition cursor-pointer disabled:opacity-40 flex items-center justify-between gap-2 ${
-                              isDark
-                                ? "bg-[#16181f] border-[#262934] hover:border-zinc-500 text-zinc-100"
-                                : "bg-zinc-50 border-zinc-200 hover:border-zinc-400 text-zinc-900"
-                            }`}
-                          >
-                            <div className="min-w-0">
-                              <div className="font-medium text-[12px]">{act.label}</div>
-                              <div className={`text-[11px] ${mutedCls}`}>{act.detail}</div>
-                            </div>
-                            <span className={mutedCls}>&rarr;</span>
-                          </button>
-                        ))}
+            {/* TAB: ENTITY */}
+            {inspectorTab === "entity" && (
+              <div className="flex-1 overflow-y-auto p-4 space-y-5 text-[12px]">
+                {selectedNode ? (
+                  <>
+                    <div>
+                      <div className="flex items-center gap-1.5 mb-1">
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{
+                            backgroundColor:
+                              (isDark
+                                ? TYPE_META[selectedNode.effType]?.color
+                                : TYPE_META[selectedNode.effType]?.lightColor) || "#71717a",
+                          }}
+                        />
+                        <span className={`text-[11px] font-medium ${mutedCls}`}>
+                          {TYPE_META[selectedNode.effType]?.label || "Entity"}
+                        </span>
                       </div>
+                      <h3 className="font-mono text-[13px] font-semibold break-all">
+                        {selectedNode.fullIoc || selectedNode.label}
+                      </h3>
                     </div>
-                  )}
 
-                  {/* Quick Links */}
-                  <div className="flex flex-wrap gap-1.5">
-                    {selectedNode.url && (
-                      <a
-                        href={selectedNode.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`px-2.5 py-1 rounded-md border text-[11px] font-medium ${secondaryBtnCls}`}
-                      >
-                        Open URL &nearr;
-                      </a>
+                    {pivotActions.length > 0 && (
+                      <div className="space-y-2">
+                        <div className={`text-[11px] font-medium ${mutedCls}`}>Live Graph Pivots</div>
+                        <div className="space-y-1.5">
+                          {pivotActions.map((act) => (
+                            <button
+                              key={act.id}
+                              disabled={!!busyMessage}
+                              onClick={() => executePivot(act.transform, act.value, selectedNode.id)}
+                              className={`w-full px-3 py-2 rounded-md border text-left transition cursor-pointer disabled:opacity-40 flex items-center justify-between gap-2 ${
+                                isDark
+                                  ? "bg-[#16181f] border-[#262934] hover:border-zinc-500 text-zinc-100"
+                                  : "bg-zinc-50 border-zinc-200 hover:border-zinc-400 text-zinc-900"
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <div className="font-medium text-[12px]">{act.label}</div>
+                                <div className={`text-[11px] ${mutedCls}`}>{act.detail}</div>
+                              </div>
+                              <span className={mutedCls}>&rarr;</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
                     )}
-                    {(selectedNode.ioc_type === "cve" || selectedNode.ioc_type === "ip" || selectedNode.ioc_type === "hash") && (
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedNode.url && (
+                        <a
+                          href={selectedNode.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={`px-2.5 py-1 rounded-md border text-[11px] font-medium ${secondaryBtnCls}`}
+                        >
+                          Open URL &nearr;
+                        </a>
+                      )}
+                      {(selectedNode.ioc_type === "cve" || selectedNode.ioc_type === "ip" || selectedNode.ioc_type === "hash") && (
+                        <button
+                          onClick={() => navigate(`/intelligence?ioc=${encodeURIComponent(selectedNode.fullIoc || selectedNode.label)}`)}
+                          className={`px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${secondaryBtnCls}`}
+                        >
+                          Threat Intel &rarr;
+                        </button>
+                      )}
                       <button
-                        onClick={() => navigate(`/intelligence?ioc=${encodeURIComponent(selectedNode.fullIoc || selectedNode.label)}`)}
+                        onClick={() => navigator.clipboard?.writeText(selectedNode.fullIoc || selectedNode.label || "")}
                         className={`px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${secondaryBtnCls}`}
                       >
-                        Open in Threat Intel &rarr;
+                        Copy Value
                       </button>
-                    )}
-                    <button
-                      onClick={() => navigator.clipboard?.writeText(selectedNode.fullIoc || selectedNode.label || "")}
-                      className={`px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer ${secondaryBtnCls}`}
-                    >
-                      Copy Value
-                    </button>
-                  </div>
-
-                  {/* Node Metadata */}
-                  <div className={`pt-3 border-t space-y-2 ${borderCls}`}>
-                    <div className={`text-[11px] font-medium ${mutedCls}`}>Properties</div>
-                    {selectedNode.platform && (
-                      <div className="flex justify-between gap-2">
-                        <span className={mutedCls}>Platform</span>
-                        <span className="font-mono">{selectedNode.platform}</span>
-                      </div>
-                    )}
-                    {selectedNode.severity && (
-                      <div className="flex justify-between gap-2">
-                        <span className={mutedCls}>Severity</span>
-                        <span className="font-mono uppercase text-red-400">{selectedNode.severity}</span>
-                      </div>
-                    )}
-                    {selectedNode.threat_score != null && (
-                      <div className="flex justify-between gap-2">
-                        <span className={mutedCls}>Threat Score</span>
-                        <span className="font-mono">{selectedNode.threat_score}/100</span>
-                      </div>
-                    )}
-                    {selectedNode.location && (
-                      <div className="flex justify-between gap-2">
-                        <span className={mutedCls}>Location</span>
-                        <span>{selectedNode.location}</span>
-                      </div>
-                    )}
-                    {selectedNode.description && (
-                      <div>
-                        <div className={`${mutedCls} mb-0.5`}>Details</div>
-                        <p className="leading-relaxed">{selectedNode.description}</p>
-                      </div>
-                    )}
-                    {selectedNode.bio && (
-                      <div>
-                        <div className={`${mutedCls} mb-0.5`}>Bio</div>
-                        <p className="leading-relaxed">{selectedNode.bio}</p>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Connected Neighbors */}
-                  {selectedNeighbors.length > 0 && (
-                    <div className={`pt-3 border-t space-y-1.5 ${borderCls}`}>
-                      <div className={`text-[11px] font-medium ${mutedCls}`}>
-                        Connected Entities ({selectedNeighbors.length})
-                      </div>
-                      <div className="space-y-1 max-h-48 overflow-y-auto">
-                        {selectedNeighbors.slice(0, 25).map(({ rel, node }, idx) => (
-                          <button
-                            key={`${node.id}-${idx}`}
-                            onClick={() => {
-                              setSelectedNode(node);
-                              const cy = cyRef.current;
-                              if (cy) {
-                                const el = cy.getElementById(node.id);
-                                if (el && el.length) {
-                                  cy.animate({ center: { eles: el }, duration: 250 });
-                                  cy.elements().removeClass("dimmed highlighted");
-                                  const hood = el.closedNeighborhood();
-                                  cy.elements().not(hood).addClass("dimmed");
-                                  hood.addClass("highlighted");
-                                }
-                              }
-                            }}
-                            className={`w-full px-2 py-1.5 rounded text-left flex items-center justify-between gap-2 cursor-pointer transition ${
-                              isDark ? "hover:bg-white/[0.04]" : "hover:bg-zinc-100"
-                            }`}
-                          >
-                            <span className="font-mono text-[11px] truncate">{node.label}</span>
-                            <span className={`text-[10px] shrink-0 ${mutedCls}`}>{rel}</span>
-                          </button>
-                        ))}
-                      </div>
                     </div>
-                  )}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className={`px-4 py-3 border-b ${borderCls}`}>
-                  <h3 className="text-[13px] font-semibold">Investigation Inspector</h3>
-                  <p className={`text-[11px] mt-0.5 ${mutedCls}`}>
-                    {activeSourceLabel || "Select any node to inspect or pivot live."}
-                  </p>
-                </div>
 
-                <div className="flex-1 overflow-y-auto p-4 space-y-4 text-[12px]">
-                  <div className={`space-y-1.5 ${mutedCls}`}>
-                    <div className="font-medium text-zinc-300 text-[12px]">How live pivoting works</div>
-                    <p className="leading-relaxed">
-                      1. Drop any username, email, domain, IP, or CVE in the bar above.
-                    </p>
-                    <p className="leading-relaxed">
-                      2. Click any discovered node on the canvas to expand it into connected infrastructure, accounts, breaches, or CVEs.
-                    </p>
-                    <p className="leading-relaxed">
-                      3. Export the full visual graph as PNG or a structured Markdown intelligence dossier.
-                    </p>
-                  </div>
-
-                  {trail.length > 0 && (
                     <div className={`pt-3 border-t space-y-2 ${borderCls}`}>
-                      <div className={`text-[11px] font-medium ${mutedCls}`}>Session Trail</div>
-                      <div className="space-y-2">
-                        {trail.map((item, idx) => (
-                          <div key={idx} className={`p-2 rounded-md border ${borderCls} ${isDark ? "bg-[#0d0e12]" : "bg-zinc-50"}`}>
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-mono text-[11px] font-medium truncate">{item.target}</span>
-                              <span className={`font-mono text-[10px] shrink-0 ${mutedCls}`}>{item.time}</span>
-                            </div>
-                            <div className={`text-[11px] mt-0.5 ${mutedCls}`}>
-                              {item.action} &middot; {item.summary}
-                            </div>
-                          </div>
-                        ))}
+                      <div className={`text-[11px] font-medium ${mutedCls}`}>Properties</div>
+                      {selectedNode.platform && (
+                        <div className="flex justify-between gap-2">
+                          <span className={mutedCls}>Platform</span>
+                          <span className="font-mono">{selectedNode.platform}</span>
+                        </div>
+                      )}
+                      {selectedNode.severity && (
+                        <div className="flex justify-between gap-2">
+                          <span className={mutedCls}>Severity</span>
+                          <span className="font-mono uppercase text-red-400">{selectedNode.severity}</span>
+                        </div>
+                      )}
+                      {selectedNode.threat_score != null && (
+                        <div className="flex justify-between gap-2">
+                          <span className={mutedCls}>Threat Score</span>
+                          <span className="font-mono">{selectedNode.threat_score}/100</span>
+                        </div>
+                      )}
+                      {selectedNode.location && (
+                        <div className="flex justify-between gap-2">
+                          <span className={mutedCls}>Location</span>
+                          <span>{selectedNode.location}</span>
+                        </div>
+                      )}
+                      {selectedNode.description && (
+                        <div>
+                          <div className={`${mutedCls} mb-0.5`}>Details</div>
+                          <p className="leading-relaxed">{selectedNode.description}</p>
+                        </div>
+                      )}
+                      {selectedNode.bio && (
+                        <div>
+                          <div className={`${mutedCls} mb-0.5`}>Bio</div>
+                          <p className="leading-relaxed">{selectedNode.bio}</p>
+                        </div>
+                      )}
+                    </div>
+
+                    {selectedNeighbors.length > 0 && (
+                      <div className={`pt-3 border-t space-y-1.5 ${borderCls}`}>
+                        <div className={`text-[11px] font-medium ${mutedCls}`}>
+                          Connected Entities ({selectedNeighbors.length})
+                        </div>
+                        <div className="space-y-1 max-h-44 overflow-y-auto">
+                          {selectedNeighbors.slice(0, 25).map(({ rel, node }, idx) => (
+                            <button
+                              key={`${node.id}-${idx}`}
+                              onClick={() => {
+                                setSelectedNode(node);
+                                const cy = cyRef.current;
+                                if (cy) {
+                                  const el = cy.getElementById(node.id);
+                                  if (el && el.length) {
+                                    cy.animate({ center: { eles: el }, duration: 250 });
+                                    cy.elements().removeClass("dimmed highlighted");
+                                    const hood = el.closedNeighborhood();
+                                    cy.elements().not(hood).addClass("dimmed");
+                                    hood.addClass("highlighted");
+                                  }
+                                }
+                              }}
+                              className={`w-full px-2 py-1.5 rounded text-left flex items-center justify-between gap-2 cursor-pointer transition ${
+                                isDark ? "hover:bg-white/[0.04]" : "hover:bg-zinc-100"
+                              }`}
+                            >
+                              <span className="font-mono text-[11px] truncate">{node.label}</span>
+                              <span className={`text-[10px] shrink-0 ${mutedCls}`}>{rel}</span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className={`space-y-2 ${mutedCls}`}>
+                    <p className="leading-relaxed">
+                      Click any node on the canvas to inspect its metadata and launch live pivots.
+                    </p>
+                    <p className="leading-relaxed">
+                      Click <strong className={isDark ? "text-zinc-200" : "text-zinc-800"}>Save as Case</strong> to persist your graph layout, pivot trail, and analyst notes to MongoDB so you can resume anytime or generate a print-ready PDF/HTML Case Report.
+                    </p>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* TAB: CASE NOTES */}
+            {inspectorTab === "notes" && (
+              <div className="flex-1 flex flex-col p-4 space-y-3 text-[12px] overflow-y-auto">
+                <div>
+                  <label className={`block text-[11px] font-medium mb-1 ${mutedCls}`}>Summary</label>
+                  <input
+                    type="text"
+                    value={caseDescription}
+                    onChange={(e) => {
+                      setCaseDescription(e.target.value);
+                      setSaveState("dirty");
+                    }}
+                    placeholder="Short executive summary for the report..."
+                    className={`w-full h-8 px-2.5 rounded-md border text-[12px] focus:outline-none ${inputCls}`}
+                  />
+                </div>
+                <div>
+                  <label className={`block text-[11px] font-medium mb-1 ${mutedCls}`}>Tags (comma-separated)</label>
+                  <input
+                    type="text"
+                    value={caseTagsText}
+                    onChange={(e) => {
+                      setCaseTagsText(e.target.value);
+                      setSaveState("dirty");
+                    }}
+                    placeholder="osint, external-surface, threat-hunt"
+                    className={`w-full h-8 px-2.5 rounded-md border text-[12px] font-mono focus:outline-none ${inputCls}`}
+                  />
+                </div>
+                <div className="flex-1 flex flex-col min-h-[180px]">
+                  <label className={`block text-[11px] font-medium mb-1 ${mutedCls}`}>Analyst Notes</label>
+                  <textarea
+                    value={caseNotes}
+                    onChange={(e) => {
+                      setCaseNotes(e.target.value);
+                      setSaveState("dirty");
+                    }}
+                    placeholder="Document findings, hypotheses, attribution evidence, or remediation steps..."
+                    className={`flex-1 w-full p-2.5 rounded-md border font-mono text-[12px] resize-none focus:outline-none ${inputCls}`}
+                  />
+                </div>
+                <button
+                  onClick={() => saveActiveCase()}
+                  disabled={nodeCount === 0 || saveState === "saving"}
+                  className={`h-8 rounded-md text-[12px] font-medium cursor-pointer transition ${primaryBtnCls}`}
+                >
+                  {saveState === "saving" ? "Saving..." : "Save Case & Notes"}
+                </button>
+              </div>
+            )}
+
+            {/* TAB: TRAIL */}
+            {inspectorTab === "trail" && (
+              <div className="flex-1 overflow-y-auto p-4 space-y-2 text-[12px]">
+                {trail.length > 0 ? (
+                  trail.map((item, idx) => (
+                    <div key={idx} className={`p-2.5 rounded-md border ${borderCls} ${isDark ? "bg-[#0d0e12]" : "bg-zinc-50"}`}>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-mono text-[11px] font-medium truncate">{item.target}</span>
+                        <span className={`font-mono text-[10px] shrink-0 ${mutedCls}`}>{item.time}</span>
+                      </div>
+                      <div className={`text-[11px] mt-0.5 ${mutedCls}`}>
+                        {item.action} &middot; {item.summary}
                       </div>
                     </div>
-                  )}
-                </div>
-              </>
+                  ))
+                ) : (
+                  <p className={mutedCls}>No pivot transforms recorded yet in this session.</p>
+                )}
+              </div>
             )}
           </aside>
         </div>
