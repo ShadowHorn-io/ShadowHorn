@@ -117,6 +117,58 @@ const Dashboard = () => {
           </div>
         </div>
 
+        {/* Quick-Launch Keyless Recon & CTI Strip */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
+          {[
+            {
+              title: "Username Hunter",
+              subtitle: "126+ platforms • 0 API keys",
+              accent: "from-blue-600/20 to-cyan-500/10 border-blue-500/30 hover:border-blue-400",
+              badge: "OSINT",
+              to: "/recon?tab=username",
+            },
+            {
+              title: "Email Intelligence",
+              subtitle: "DNS, Gravatar, PGP, Breaches, Stealers",
+              accent: "from-pink-600/20 to-purple-500/10 border-pink-500/30 hover:border-pink-400",
+              badge: "7 PROBES",
+              to: "/recon?tab=email",
+            },
+            {
+              title: "Domain & Infra Recon",
+              subtitle: "crt.sh, RDAP, InternetDB, TLS & Headers",
+              accent: "from-purple-600/20 to-indigo-500/10 border-purple-500/30 hover:border-purple-400",
+              badge: "KEYLESS",
+              to: "/recon?tab=domain",
+            },
+            {
+              title: "Bulk IOC & STIX 2.1",
+              subtitle: "Refang logs, CISA KEV, EPSS, Export",
+              accent: "from-emerald-600/20 to-teal-500/10 border-emerald-500/30 hover:border-emerald-400",
+              badge: "CTI",
+              to: "/intelligence",
+            },
+          ].map((item) => (
+            <button
+              key={item.title}
+              onClick={() => navigate(item.to)}
+              className={`text-left p-4 rounded-2xl border bg-gradient-to-br transition transform hover:-translate-y-0.5 ${
+                isDark
+                  ? item.accent
+                  : "bg-white border-gray-200 hover:border-blue-400 shadow-sm"
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className={`font-bold text-sm ${isDark ? "text-white" : "text-gray-900"}`}>{item.title}</span>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${isDark ? "bg-white/10 text-blue-300" : "bg-blue-50 text-blue-700"}`}>
+                  {item.badge}
+                </span>
+              </div>
+              <p className={`text-xs ${isDark ? "text-gray-300" : "text-gray-600"}`}>{item.subtitle}</p>
+            </button>
+          ))}
+        </div>
+
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           <div
             className={`glass-card shadow-lg backdrop-blur-md rounded-2xl p-6 border ${

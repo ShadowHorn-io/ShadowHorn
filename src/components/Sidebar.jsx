@@ -9,6 +9,7 @@ const Sidebar = () => {
 
   const navItems = [
     { to: "/dashboard", label: "Dashboard", icon: <path strokeLinecap="round" strokeLinejoin="round" d="M3 12l2-2m0 0l7-7 7 7M13 5v6h6" /> },
+    { to: "/recon", label: "Recon Suite", badge: "NEW", icon: <><circle cx="11" cy="11" r="7" /><path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35M11 8v6M8 11h6" /></> },
     { to: "/datacollection", label: "Data Collection", icon: <><rect x="3" y="7" width="18" height="13" rx="2" ry="2" /><path d="M16 3v4" strokeLinecap="round" strokeLinejoin="round" /></> },
     { to: "/datacorrelation", label: "Data Correlation", icon: <><path d="M10 14a3 3 0 100-6 3 3 0 000 6z" strokeLinecap="round" strokeLinejoin="round" /><path d="M21 14v7" strokeLinecap="round" strokeLinejoin="round" /><path d="M3 7v7" strokeLinecap="round" strokeLinejoin="round" /></> },
     { to: "/data-preview", label: "Data Preview", icon: <><rect x="3" y="4" width="18" height="16" rx="2" ry="2" /><path d="M3 10h18" strokeLinecap="round" strokeLinejoin="round" /></> },
@@ -48,7 +49,7 @@ const Sidebar = () => {
       </h1>
 
       <nav className="flex flex-col space-y-2 mt-4">
-        {navItems.map(({ to, label, icon }) => (
+        {navItems.map(({ to, label, icon, badge }) => (
           <NavLink
             key={to}
             to={to}
@@ -65,7 +66,12 @@ const Sidebar = () => {
             }
           >
             <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">{icon}</svg>
-            <span className={`${collapsed ? "hidden" : "inline"}`}>{label}</span>
+            <span className={`${collapsed ? "hidden" : "inline flex-1"}`}>{label}</span>
+            {!collapsed && badge && (
+              <span className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-blue-600 text-white">
+                {badge}
+              </span>
+            )}
           </NavLink>
         ))}
       </nav>

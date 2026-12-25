@@ -15,6 +15,7 @@ import { getToken, clearAuth, verifyToken } from "./utils/auth";
 
 const NodeVisualization = lazy(() => import("./pages/NodeVisualization"));
 const IntelligenceAnalysis = lazy(() => import("./pages/IntelligenceAnalysis"));
+const ReconSuite = lazy(() => import("./pages/ReconSuite"));
 
 function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(!!getToken());
@@ -52,6 +53,7 @@ function App() {
                 }
               />
               <Route path="/dashboard" element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
+              <Route path="/recon" element={<ProtectedRoute><ReconSuite /></ProtectedRoute>} />
               <Route path="/settings" element={<ProtectedRoute><Settings /></ProtectedRoute>} />
               <Route path="/data-management" element={<ProtectedRoute><DataManagement /></ProtectedRoute>} />
               <Route path="/datacollection" element={<ProtectedRoute><DataCollection /></ProtectedRoute>} />
