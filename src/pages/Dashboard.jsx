@@ -2,7 +2,6 @@ import React, { useEffect, useState, useContext } from "react";
 import { useNavigate } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import Topbar from "../components/Topbar";
-import cyberSecurityIcon from "../assets/icons/cyber-security.png";
 import { Line } from "react-chartjs-2";
 import {
   Chart as ChartJS,
@@ -11,494 +10,424 @@ import {
   PointElement,
   LineElement,
   Tooltip,
-  Legend,
+  Filler,
 } from "chart.js";
 import { ThemeContext } from "../contexts/ThemeContext";
 import { authFetch } from "../utils/auth";
 
-ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Legend);
+ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip, Filler);
 
-const StatusDot = ({ label, ok, isDark }) => (
-  <div
-    className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-lg border text-[11px] font-mono ${
-      ok
-        ? isDark
-          ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-300"
-          : "bg-emerald-50 border-emerald-200 text-emerald-700"
-        : isDark
-        ? "bg-slate-900/70 border-slate-800 text-slate-500"
-        : "bg-slate-100 border-slate-200 text-slate-500"
-    }`}
-    title={ok ? `${label}: Configured / Online` : `${label}: Optional key not set`}
-  >
-    <span className={`w-1.5 h-1.5 rounded-full ${ok ? "bg-emerald-400" : "bg-slate-500"}`} />
-    <span>{label}</span>
-  </div>
-);
-
-function resolveHeroRoute(raw) {
-  const cleaned = (raw || "")
-    .trim()
-    .replace(/^hxxps/i, "https")
-    .replace(/^hxxp/i, "http")
-    .replace(/\[\.\]/g, ".")
-    .replace(/\(\.\)/g, ".");
-  if (!cleaned) return null;
-  if (/^CVE-\d{4}-\d{4,}$/i.test(cleaned)) return `/intelligence?ioc=${encodeURIComponent(cleaned.toUpperCase())}`;
-  if (/^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$/.test(cleaned)) return `/intelligence?ioc=${encodeURIComponent(cleaned)}`;
-  if (/^(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$/.test(cleaned)) {
-    return `/intelligence?ioc=${encodeURIComponent(cleaned)}`;
-  }
-  if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned)) return `/recon?tab=email&q=${encodeURIComponent(cleaned)}`;
-  if (/^https?:\/\//i.test(cleaned) || /^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,}$/.test(cleaned)) {
-    return `/recon?tab=domain&q=${encodeURIComponent(cleaned)}`;
-  }
-  return `/recon?tab=username&q=${encodeURIComponent(cleaned.replace(/^@/, ""))}`;
-}
+const SEVERITY_BADGE = {
+  critical: "bg-red-500/15 text-red-400 border-red-500/25",
+  high: "bg-orange-500/15 text-orange-400 border-orange-500/25",
+  medium: "bg-amber-500/15 text-amber-400 border-amber-500/25",
+  low: "bg-blue-500/15 text-blue-400 border-blue-500/25",
+  clean: "bg-emerald-500/15 text-emerald-400 border-emerald-500/25",
+};
 
 const Dashboard = () => {
   const navigate = useNavigate();
   const { theme } = useContext(ThemeContext);
   const isDark = theme === "dark";
+
   const [summary, setSummary] = useState(null);
   const [status, setStatus] = useState(null);
   const [profiles, setProfiles] = useState(null);
-  const [profilesOpen, setProfilesOpen] = useState(false);
   const [tiSummary, setTiSummary] = useState(null);
-  const [heroTarget, setHeroTarget] = useState("");
+  const [profileFilter, setProfileFilter] = useState("");
 
   useEffect(() => {
-    const safeJson = (url, setter) =>
+    const load = (url, setter) =>
       authFetch(url)
         .then((r) => r.json())
         .then(setter)
-        .catch((e) => console.error(e));
+        .catch(() => {});
 
-    safeJson("/api/dashboard-summary", setSummary);
-    safeJson("/api/status", setStatus);
-    safeJson("/api/threat-intel/dashboard", setTiSummary);
-    safeJson("/api/profiles", setProfiles);
+    load("/api/dashboard-summary", setSummary);
+    load("/api/status", setStatus);
+    load("/api/threat-intel/dashboard", setTiSummary);
+    load("/api/profiles", setProfiles);
   }, []);
 
-  const launchHeroTarget = (e) => {
-    e.preventDefault();
-    const dest = resolveHeroRoute(heroTarget);
-    if (dest) navigate(dest);
-  };
-
-  const totalCollected = summary?.collections
-    ? Object.values(summary.collections).reduce((acc, v) => acc + (v?.count || 0), 0)
+  const totalDocs = summary?.collections
+    ? Object.values(summary.collections).reduce((sum, v) => sum + (v?.count || 0), 0)
     : 0;
 
+  const apiList = status?.apis
+    ? [
+        { name: "GitHub", ok: status.apis.github },
+        { name: "VirusTotal", ok: status.apis.virusTotal },
+        { name: "Shodan", ok: status.apis.shodan },
+        { name: "OpenRouter", ok: status.apis.openRouter },
+        { name: "Twitter / X", ok: status.apis.twitter },
+        { name: "BreachDirectory", ok: status.apis.breachDirectory },
+      ]
+    : [];
+  const configuredApis = apiList.filter((a) => a.ok).length;
+
+  const filteredProfiles = (profiles?.profiles || []).filter((p) => {
+    if (!profileFilter.trim()) return true;
+    const q = profileFilter.trim().toLowerCase();
+    return (
+      (p.identifier || "").toLowerCase().includes(q) ||
+      (p.usernames || []).join(" ").toLowerCase().includes(q) ||
+      (p.platforms || []).join(" ").toLowerCase().includes(q)
+    );
+  });
+
+  const borderCls = isDark ? "border-[#20222b]" : "border-zinc-200";
+  const mutedCls = isDark ? "text-zinc-400" : "text-zinc-500";
+  const subtleRowHover = isDark ? "hover:bg-white/[0.025]" : "hover:bg-zinc-50";
+
   return (
-    <div className={`flex h-screen overflow-hidden ${isDark ? "sh-canvas text-slate-100" : "sh-canvas-light text-slate-900"}`}>
+    <div className="flex h-screen overflow-hidden app-shell">
       <Sidebar />
-      <div className="flex-1 flex flex-col p-6 overflow-auto relative min-h-0">
+
+      <div className="flex-1 flex flex-col px-6 py-4 overflow-auto min-h-0">
         <Topbar />
 
-        {/* Executive Operations Hero */}
-        <div className="sh-panel rounded-2xl p-6 mb-6 relative overflow-hidden">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-            <div className="space-y-1.5 max-w-2xl">
-              <div className="flex items-center gap-2">
-                <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase tracking-wider border ${isDark ? "bg-cyan-500/10 border-cyan-500/30 text-cyan-300" : "bg-blue-50 border-blue-200 text-blue-700"}`}>
-                  Command Center
-                </span>
-                <span className={`text-[11px] font-mono ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                  Zero-Key OSINT &bull; Attack Surface &bull; Threat Intel
-                </span>
-              </div>
-              <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight">
-                ShadowHorn Intelligence Operations
-              </h1>
-              <p className={`text-sm ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                Investigate usernames across 126+ platforms, probe emails &amp; domains, enrich IOCs with CISA KEV &amp; EPSS, and pivot live entity graphs.
-              </p>
-            </div>
-
-            {/* Instant Target Launcher */}
-            <form onSubmit={launchHeroTarget} className="w-full lg:w-[440px] shrink-0 space-y-2">
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={heroTarget}
-                  onChange={(e) => setHeroTarget(e.target.value)}
-                  placeholder="Enter @handle, email, domain, IP, or CVE..."
-                  className={`flex-1 px-3.5 py-2.5 rounded-xl border text-xs font-mono focus:outline-none transition ${
-                    isDark
-                      ? "bg-[#060a16]/90 border-slate-700/80 text-white placeholder-slate-500 focus:border-cyan-400"
-                      : "bg-slate-50 border-slate-300 text-slate-900 placeholder-slate-400 focus:border-blue-500"
-                  }`}
-                />
-                <button
-                  type="submit"
-                  disabled={!heroTarget.trim()}
-                  className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white text-xs font-semibold disabled:opacity-45 transition shadow-lg shadow-blue-600/20 cursor-pointer shrink-0"
-                >
-                  Investigate &rarr;
-                </button>
-              </div>
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className={isDark ? "text-slate-500" : "text-slate-500"}>Quick test:</span>
-                {[
-                  { label: "@torvalds", route: "/recon?tab=username&q=torvalds" },
-                  { label: "scanme.nmap.org", route: "/recon?tab=domain&q=scanme.nmap.org" },
-                  { label: "CVE-2021-44228", route: "/intelligence?ioc=CVE-2021-44228" },
-                ].map((q) => (
-                  <button
-                    key={q.label}
-                    type="button"
-                    onClick={() => navigate(q.route)}
-                    className={`px-2 py-0.5 rounded-md font-mono border transition cursor-pointer ${
-                      isDark
-                        ? "bg-white/[0.04] border-slate-800 text-slate-300 hover:border-cyan-500/40 hover:text-cyan-300"
-                        : "bg-slate-100 border-slate-200 text-slate-700 hover:border-blue-400"
-                    }`}
-                  >
-                    {q.label}
-                  </button>
-                ))}
-              </div>
-            </form>
-          </div>
-
-          {/* Compact Connector Telemetry Strip */}
-          {status && (
-            <div className={`mt-5 pt-4 border-t flex flex-wrap items-center justify-between gap-2 ${isDark ? "border-slate-800/80" : "border-slate-200"}`}>
-              <span className={`text-[11px] uppercase tracking-wider font-semibold ${isDark ? "text-slate-500" : "text-slate-500"}`}>
-                Connector Telemetry
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                <StatusDot label="MongoDB" ok={status.mongodb} isDark={isDark} />
-                <StatusDot label="GitHub" ok={status.apis?.github} isDark={isDark} />
-                <StatusDot label="VirusTotal" ok={status.apis?.virusTotal} isDark={isDark} />
-                <StatusDot label="Shodan" ok={status.apis?.shodan} isDark={isDark} />
-                <StatusDot label="OpenRouter" ok={status.apis?.openRouter} isDark={isDark} />
-                <StatusDot label="Twitter" ok={status.apis?.twitter} isDark={isDark} />
-                <StatusDot label="BreachDir" ok={status.apis?.breachDirectory} isDark={isDark} />
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* 4 Core Capability Pillars */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 mb-6">
-          {[
-            {
-              title: "Username Hunter",
-              subtitle: "126+ platforms • API-verified • Bio & email pivots",
-              badge: "KEYLESS",
-              to: "/recon?tab=username",
-              iconBg: "bg-blue-500/15 text-blue-400 border-blue-500/30",
-              icon: (
-                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M20 21v-2a4 4 0 00-4-4H8a4 4 0 00-4 4v2" />
-                  <circle cx="12" cy="7" r="4" />
-                </svg>
-              ),
-            },
-            {
-              title: "Email Intelligence",
-              subtitle: "DNS MX/SPF/DMARC, Gravatar, PGP, Breaches & Stealers",
-              badge: "7 PROBES",
-              to: "/recon?tab=email",
-              iconBg: "bg-pink-500/15 text-pink-400 border-pink-500/30",
-              icon: (
-                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <rect x="2" y="4" width="20" height="16" rx="2" />
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M22 6l-10 7L2 6" />
-                </svg>
-              ),
-            },
-            {
-              title: "Domain & Infra Recon",
-              subtitle: "crt.sh subdomains, RDAP, InternetDB ports, TLS & Headers",
-              badge: "SURFACE",
-              to: "/recon?tab=domain",
-              iconBg: "bg-purple-500/15 text-purple-400 border-purple-500/30",
-              icon: (
-                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="12" cy="12" r="10" />
-                  <line x1="2" y1="12" x2="22" y2="12" />
-                  <path d="M12 2a15.3 15.3 0 014 10 15.3 15.3 0 01-4 10 15.3 15.3 0 01-4-10 15.3 15.3 0 014-10z" />
-                </svg>
-              ),
-            },
-            {
-              title: "Bulk IOC & STIX 2.1",
-              subtitle: "Refang raw logs, CISA KEV, FIRST EPSS & STIX/CSV export",
-              badge: "SOC / CTI",
-              to: "/intelligence?tab=bulk",
-              iconBg: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30",
-              icon: (
-                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                </svg>
-              ),
-            },
-          ].map((item) => (
-            <button
-              key={item.title}
-              onClick={() => navigate(item.to)}
-              className="sh-panel group text-left p-4 rounded-2xl transition-all duration-200 hover:-translate-y-0.5 hover:border-cyan-500/40 cursor-pointer flex flex-col justify-between gap-3"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div className={`w-10 h-10 rounded-xl border flex items-center justify-center ${item.iconBg}`}>
-                  {item.icon}
-                </div>
-                <span
-                  className={`px-2 py-0.5 rounded-md font-mono text-[10px] font-bold border ${
-                    isDark
-                      ? "bg-white/[0.04] border-slate-700/80 text-slate-300"
-                      : "bg-slate-100 border-slate-200 text-slate-600"
-                  }`}
-                >
-                  {item.badge}
-                </span>
-              </div>
-              <div>
-                <div className="flex items-center justify-between gap-1">
-                  <span className="font-display font-bold text-sm group-hover:text-cyan-400 transition">
-                    {item.title}
-                  </span>
-                  <span className="text-xs opacity-50 group-hover:opacity-100 group-hover:translate-x-0.5 transition">&rarr;</span>
-                </div>
-                <p className={`text-xs mt-1 leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                  {item.subtitle}
-                </p>
-              </div>
-            </button>
-          ))}
-        </div>
-
-        {/* Analytics & Collection Metrics */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 mb-6">
-          <div className="sh-panel rounded-2xl p-5 flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between">
-                <h3 className={`text-xs uppercase tracking-wider font-semibold ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                  Total Correlations
-                </h3>
-                <span className="text-[11px] font-mono text-cyan-400">14d trend</span>
-              </div>
-              <p className="font-display text-3xl font-bold mt-1.5">
-                {summary?.correlation?.count ?? "—"}
-              </p>
-              <p className={`text-xs mt-1 truncate ${isDark ? "text-slate-500" : "text-slate-500"}`}>
-                Last: <span className="font-mono">{summary?.correlation?.last?.identifier ?? "None yet"}</span>
-              </p>
-            </div>
-            <div className="mt-4">
-              <TrendSmall typeKey="Correlation" />
-            </div>
-          </div>
-
-          <div className="sh-panel rounded-2xl p-5">
-            <h3 className={`text-xs uppercase tracking-wider font-semibold mb-3 ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-              Latest Collected (By Source)
-            </h3>
-            <div className="text-xs space-y-2">
-              {summary ? (
-                Object.entries(summary.collections).map(([k, v]) => (
-                  <div
-                    key={k}
-                    className={`flex items-center justify-between px-2.5 py-1.5 rounded-lg ${
-                      isDark ? "bg-black/25" : "bg-slate-50"
-                    }`}
-                  >
-                    <span className="font-medium">{k}</span>
-                    <span className={`font-mono truncate max-w-[150px] ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                      {v.last?.identifier ?? "—"}
-                    </span>
-                  </div>
-                ))
-              ) : (
-                <div className="text-slate-500">Loading telemetry...</div>
-              )}
-            </div>
-          </div>
-
-          <div className="sh-panel rounded-2xl p-5 flex flex-col justify-between">
-            <div>
-              <div className="flex items-center justify-between mb-3">
-                <h3 className={`text-xs uppercase tracking-wider font-semibold ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                  Collection Inventory
-                </h3>
-                <span className="font-mono text-xs font-bold text-blue-400">{totalCollected} docs</span>
-              </div>
-              <div className="text-xs space-y-1.5">
-                {summary ? (
-                  Object.entries(summary.collections).map(([k, v]) => (
-                    <div key={k} className="flex justify-between">
-                      <span className={isDark ? "text-slate-300" : "text-slate-700"}>{k}</span>
-                      <span className="font-mono text-slate-400">{v.count}</span>
-                    </div>
-                  ))
-                ) : (
-                  <div className="text-slate-500">Loading counts...</div>
-                )}
-              </div>
-            </div>
-            <div className="mt-4">
-              <TrendSmall typeKey="GitHub" />
-            </div>
-          </div>
-        </div>
-
-        {/* Threat Intelligence Summary Strip */}
-        <div
-          className="sh-panel rounded-2xl p-5 mb-6 cursor-pointer transition hover:border-cyan-500/40"
-          onClick={() => navigate("/intelligence")}
-        >
+        <div className="max-w-[1360px] w-full mx-auto space-y-6 pb-8">
+          {/* Page Header */}
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5">
-              <div className={`p-2.5 rounded-xl border ${isDark ? "bg-blue-500/15 border-blue-500/30" : "bg-blue-50 border-blue-200"}`}>
-                <img src={cyberSecurityIcon} alt="Threat Intelligence" className="w-7 h-7 object-contain" />
-              </div>
-              <div>
-                <h3 className="font-display text-base font-bold">Threat Intelligence Workbench</h3>
-                <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                  Multi-source IOC enrichment • CISA KEV • FIRST EPSS • InternetDB • STIX 2.1
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-5">
-              <div className="text-right">
-                <p className="font-display text-2xl font-bold">{tiSummary?.total_lookups ?? 0}</p>
-                <p className={`text-[11px] ${isDark ? "text-slate-500" : "text-slate-500"}`}>Indexed Lookups</p>
-              </div>
-              {(tiSummary?.critical_count > 0 || tiSummary?.high_count > 0) && (
-                <div className="flex gap-2">
-                  {tiSummary.critical_count > 0 && (
-                    <span className="px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-red-500/20 text-red-300 border border-red-500/35">
-                      {tiSummary.critical_count} CRIT
-                    </span>
-                  )}
-                  {tiSummary.high_count > 0 && (
-                    <span className="px-2.5 py-1 rounded-lg text-xs font-mono font-bold bg-orange-500/20 text-orange-300 border border-orange-500/35">
-                      {tiSummary.high_count} HIGH
-                    </span>
-                  )}
-                </div>
-              )}
-              <span className="text-cyan-400 text-sm font-semibold">Open &rarr;</span>
-            </div>
-          </div>
-
-          {tiSummary?.recent?.length > 0 && (
-            <div className="mt-4 pt-3 border-t border-slate-800/70 flex gap-2 overflow-x-auto">
-              {tiSummary.recent.slice(0, 6).map((item, idx) => {
-                const sevColors = {
-                  critical: "bg-red-500/15 text-red-300 border-red-500/30",
-                  high: "bg-orange-500/15 text-orange-300 border-orange-500/30",
-                  medium: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-                  low: "bg-blue-500/15 text-blue-300 border-blue-500/30",
-                  clean: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-                };
-                const sev = item.threat_score?.severity || "clean";
-                return (
-                  <span
-                    key={idx}
-                    className={`px-2.5 py-1 rounded-lg border text-xs font-mono whitespace-nowrap ${sevColors[sev] || "bg-slate-500/15 text-slate-300 border-slate-600/30"}`}
-                  >
-                    {item.ioc?.length > 28 ? `${item.ioc.substring(0, 28)}...` : item.ioc} ({item.threat_score?.score ?? "?"})
-                  </span>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Collected Profiles */}
-        <div className="sh-panel rounded-2xl p-5 w-full mb-4">
-          <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h3 className={`text-xs uppercase tracking-wider font-semibold ${isDark ? "text-slate-400" : "text-slate-500"}`}>
-                Collected Profiles
-              </h3>
-              <p className="font-display text-2xl font-bold mt-1">{profiles?.total ?? "—"}</p>
-              <p className={`text-xs mt-0.5 ${isDark ? "text-slate-500" : "text-slate-500"}`}>
-                Identifiers persisted in MongoDB across collection runs
+              <h1 className="text-xl font-semibold tracking-tight">Overview</h1>
+              <p className={`text-[13px] mt-0.5 ${mutedCls}`}>
+                Workspace telemetry across reconnaissance, collected profiles, and threat intelligence.
               </p>
             </div>
-            <div className="flex items-center gap-3">
-              {profiles?.profiles?.[0]?.identifier && (
-                <div className="text-right hidden sm:block">
-                  <div className="text-[10px] uppercase tracking-wider text-slate-500">Latest</div>
-                  <div className="font-mono text-xs font-semibold">{profiles.profiles[0].identifier}</div>
-                </div>
-              )}
+
+            <div className="flex items-center gap-2">
               <button
-                onClick={() => setProfilesOpen(!profilesOpen)}
-                className={`px-3.5 py-2 rounded-xl border text-xs font-semibold transition cursor-pointer ${
+                onClick={() => navigate("/intelligence")}
+                className={`h-8 px-3 rounded-md border text-[13px] font-medium transition cursor-pointer ${
                   isDark
-                    ? "bg-white/5 border-slate-700 hover:border-cyan-500/40 text-slate-200"
-                    : "bg-slate-100 border-slate-200 hover:bg-slate-200 text-slate-800"
+                    ? "bg-[#111217] border-[#262934] text-zinc-200 hover:bg-[#1b1e27]"
+                    : "bg-white border-zinc-200 text-zinc-800 hover:bg-zinc-50"
                 }`}
               >
-                {profilesOpen ? "Hide Table" : "View All"}
+                IOC Lookup
+              </button>
+              <button
+                onClick={() => navigate("/recon")}
+                className={`h-8 px-3.5 rounded-md text-[13px] font-medium transition cursor-pointer ${
+                  isDark
+                    ? "bg-zinc-100 text-zinc-950 hover:bg-white"
+                    : "bg-zinc-900 text-white hover:bg-zinc-800"
+                }`}
+              >
+                New Recon
               </button>
             </div>
           </div>
 
-          <div className="mt-4">
-            {profiles ? (
-              profiles.profiles?.length > 0 ? (
-                <div className="flex gap-3 overflow-x-auto py-1">
-                  {profiles.profiles.slice(0, 10).map((p) => (
-                    <div key={p.identifier} className="sh-subcard min-w-[200px] p-3 rounded-xl">
-                      <div className="font-mono text-xs font-semibold truncate">{p.identifier}</div>
-                      <div className={`text-[11px] mt-1 truncate ${isDark ? "text-slate-400" : "text-slate-600"}`}>
-                        {(p.usernames && p.usernames[0]) || p.platforms.join(", ")}
-                      </div>
-                      <div className="text-[10px] mt-2 text-cyan-400 font-mono truncate">
-                        {p.platforms.join(" • ")}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-xs text-slate-500">
-                  No saved collection profiles yet — run a target in <button onClick={() => navigate("/recon")} className="text-cyan-400 hover:underline cursor-pointer">Recon Suite</button> or <button onClick={() => navigate("/datacollection")} className="text-cyan-400 hover:underline cursor-pointer">Data Collection</button>.
-                </p>
-              )
-            ) : (
-              <div className="text-xs text-slate-500">Loading profiles...</div>
-            )}
+          {/* Unified 4-Column Metric Bar */}
+          <div className={`app-surface rounded-lg grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x ${isDark ? "divide-[#20222b]" : "divide-zinc-200"}`}>
+            <div className="p-4">
+              <div className={`text-[12px] font-medium ${mutedCls}`}>Collected Profiles</div>
+              <div className="text-2xl font-semibold tabular-nums mt-1.5">
+                {profiles?.total ?? "—"}
+              </div>
+              <div className={`text-[12px] mt-1 ${mutedCls}`}>
+                {totalDocs.toLocaleString()} indexed records
+              </div>
+            </div>
+
+            <div className="p-4">
+              <div className={`text-[12px] font-medium ${mutedCls}`}>Correlations</div>
+              <div className="text-2xl font-semibold tabular-nums mt-1.5">
+                {summary?.correlation?.count ?? "—"}
+              </div>
+              <div className={`text-[12px] mt-1 truncate ${mutedCls}`}>
+                {summary?.correlation?.last?.identifier
+                  ? `Latest: ${summary.correlation.last.identifier}`
+                  : "No runs yet"}
+              </div>
+            </div>
+
+            <div className="p-4">
+              <div className={`text-[12px] font-medium ${mutedCls}`}>Threat Intel Lookups</div>
+              <div className="text-2xl font-semibold tabular-nums mt-1.5">
+                {tiSummary?.total_lookups ?? 0}
+              </div>
+              <div className={`text-[12px] mt-1 ${mutedCls}`}>
+                {(tiSummary?.critical_count || 0) + (tiSummary?.high_count || 0) > 0 ? (
+                  <span className="text-red-400">
+                    {tiSummary?.critical_count || 0} critical, {tiSummary?.high_count || 0} high
+                  </span>
+                ) : (
+                  "0 high-severity alerts"
+                )}
+              </div>
+            </div>
+
+            <div className="p-4">
+              <div className={`text-[12px] font-medium ${mutedCls}`}>System Status</div>
+              <div className="flex items-center gap-2 mt-1.5">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    status?.mongodb === false ? "bg-red-500" : "bg-emerald-500"
+                  }`}
+                />
+                <span className="text-base font-semibold">
+                  {status?.mongodb === false ? "Database Offline" : "Operational"}
+                </span>
+              </div>
+              <div className={`text-[12px] mt-1.5 ${mutedCls}`}>
+                {status ? `${configuredApis}/${apiList.length} optional API keys set` : "Checking connectors..."}
+              </div>
+            </div>
           </div>
 
-          {profilesOpen && profiles?.profiles?.length > 0 && (
-            <div className="mt-4 max-h-64 overflow-auto">
-              <table className="w-full text-xs table-auto">
-                <thead>
-                  <tr className={`text-left uppercase tracking-wider text-[10px] border-b ${isDark ? "text-slate-500 border-slate-800" : "text-slate-500 border-slate-200"}`}>
-                    <th className="py-2 pr-3">Identifier</th>
-                    <th className="py-2 pr-3">Usernames / Handles</th>
-                    <th className="py-2 pr-3">Platforms</th>
-                    <th className="py-2">Last Collected</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {profiles.profiles.map((p) => (
-                    <tr key={p.identifier} className={`border-b ${isDark ? "border-slate-800/60" : "border-slate-100"}`}>
-                      <td className="py-2 pr-3 font-mono">{p.identifier}</td>
-                      <td className="py-2 pr-3 text-slate-400">{(p.usernames && p.usernames.join(", ")) || "—"}</td>
-                      <td className="py-2 pr-3 text-cyan-400 font-mono">{p.platforms.join(", ")}</td>
-                      <td className="py-2 text-slate-500">{p.last_collected ? new Date(p.last_collected).toLocaleString() : "—"}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+          {/* Primary Operational Split */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left: Recent Threat Intel Indicators */}
+            <div className="lg:col-span-7 app-surface rounded-lg flex flex-col">
+              <div className={`px-4 py-3 border-b flex items-center justify-between ${borderCls}`}>
+                <div>
+                  <h2 className="text-[14px] font-semibold">Recent Threat Intel Lookups</h2>
+                </div>
+                <button
+                  onClick={() => navigate("/intelligence")}
+                  className={`text-[12px] font-medium cursor-pointer transition ${
+                    isDark ? "text-zinc-400 hover:text-zinc-100" : "text-zinc-600 hover:text-zinc-950"
+                  }`}
+                >
+                  View all &rarr;
+                </button>
+              </div>
+
+              {tiSummary?.recent?.length > 0 ? (
+                <div className="overflow-x-auto flex-1">
+                  <table className="w-full text-left text-[13px]">
+                    <thead>
+                      <tr className={`border-b text-[11px] font-medium ${borderCls} ${mutedCls}`}>
+                        <th className="py-2.5 px-4">Indicator</th>
+                        <th className="py-2.5 px-3">Type</th>
+                        <th className="py-2.5 px-3 text-right">Score</th>
+                        <th className="py-2.5 px-4 text-right">Severity</th>
+                      </tr>
+                    </thead>
+                    <tbody className={`divide-y ${isDark ? "divide-[#20222b]" : "divide-zinc-100"}`}>
+                      {tiSummary.recent.slice(0, 7).map((item, idx) => {
+                        const sev = (item.threat_score?.severity || "clean").toLowerCase();
+                        return (
+                          <tr
+                            key={idx}
+                            onClick={() => navigate(`/intelligence?ioc=${encodeURIComponent(item.ioc)}`)}
+                            className={`cursor-pointer transition ${subtleRowHover}`}
+                          >
+                            <td className="py-2.5 px-4 font-mono text-[12px] max-w-[260px] truncate">
+                              {item.ioc}
+                            </td>
+                            <td className={`py-2.5 px-3 text-[12px] uppercase font-mono ${mutedCls}`}>
+                              {item.ioc_type || "ioc"}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono tabular-nums text-[12px]">
+                              {item.threat_score?.score ?? "—"}
+                            </td>
+                            <td className="py-2.5 px-4 text-right">
+                              <span
+                                className={`inline-block px-2 py-0.5 rounded text-[11px] font-medium capitalize border ${
+                                  SEVERITY_BADGE[sev] || "bg-zinc-500/15 text-zinc-400 border-zinc-500/25"
+                                }`}
+                              >
+                                {sev}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="p-8 text-center flex-1 flex flex-col items-center justify-center">
+                  <p className={`text-[13px] ${mutedCls}`}>No IOC lookups recorded yet.</p>
+                  <button
+                    onClick={() => navigate("/intelligence?ioc=CVE-2021-44228")}
+                    className={`mt-3 h-8 px-3 rounded-md border text-[12px] font-medium cursor-pointer transition ${
+                      isDark
+                        ? "border-[#262934] text-zinc-300 hover:bg-white/[0.04]"
+                        : "border-zinc-200 text-zinc-700 hover:bg-zinc-50"
+                    }`}
+                  >
+                    Run sample CVE lookup
+                  </button>
+                </div>
+              )}
             </div>
-          )}
+
+            {/* Right: Activity Trend + Sources */}
+            <div className="lg:col-span-5 space-y-5">
+              {/* 14-day Trend */}
+              <div className="app-surface rounded-lg p-4">
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-[14px] font-semibold">Collection Activity</h2>
+                  <span className={`text-[11px] font-mono ${mutedCls}`}>Last 14 days</span>
+                </div>
+                <TrendSparkline typeKey="Correlation" isDark={isDark} />
+              </div>
+
+              {/* Collections & Connectors */}
+              <div className="app-surface rounded-lg">
+                <div className={`px-4 py-3 border-b flex items-center justify-between ${borderCls}`}>
+                  <h2 className="text-[14px] font-semibold">Collections &amp; Connectors</h2>
+                  <button
+                    onClick={() => navigate("/settings")}
+                    className={`text-[12px] font-medium cursor-pointer transition ${
+                      isDark ? "text-zinc-400 hover:text-zinc-100" : "text-zinc-600 hover:text-zinc-950"
+                    }`}
+                  >
+                    Configure
+                  </button>
+                </div>
+
+                <div className="p-4 space-y-4">
+                  {/* Mongo collections */}
+                  <div className="space-y-1.5 text-[13px]">
+                    {summary?.collections ? (
+                      Object.entries(summary.collections).map(([k, v]) => (
+                        <div key={k} className="flex items-center justify-between py-0.5">
+                          <span>{k}</span>
+                          <div className="flex items-center gap-3">
+                            <span className={`text-[12px] font-mono truncate max-w-[120px] ${mutedCls}`}>
+                              {v.last?.identifier || "—"}
+                            </span>
+                            <span className="font-mono tabular-nums text-[12px] w-8 text-right">
+                              {v.count}
+                            </span>
+                          </div>
+                        </div>
+                      ))
+                    ) : (
+                      <div className={`text-[12px] ${mutedCls}`}>Loading collections...</div>
+                    )}
+                  </div>
+
+                  {/* Connector health dots */}
+                  {apiList.length > 0 && (
+                    <div className={`pt-3 border-t flex flex-wrap gap-x-4 gap-y-1.5 ${borderCls}`}>
+                      {apiList.map((api) => (
+                        <div key={api.name} className="flex items-center gap-1.5 text-[12px]">
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              api.ok ? "bg-emerald-500" : isDark ? "bg-zinc-700" : "bg-zinc-300"
+                            }`}
+                          />
+                          <span className={api.ok ? "" : mutedCls}>{api.name}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Collected Profiles Table */}
+          <div className="app-surface rounded-lg">
+            <div className={`px-4 py-3 border-b flex flex-wrap items-center justify-between gap-3 ${borderCls}`}>
+              <div className="flex items-center gap-2">
+                <h2 className="text-[14px] font-semibold">Collected Profiles</h2>
+                <span className={`text-[12px] font-mono tabular-nums ${mutedCls}`}>
+                  ({filteredProfiles.length})
+                </span>
+              </div>
+              <input
+                type="text"
+                value={profileFilter}
+                onChange={(e) => setProfileFilter(e.target.value)}
+                placeholder="Filter profiles..."
+                className={`h-8 px-2.5 rounded-md border text-[12px] w-56 focus:outline-none ${
+                  isDark
+                    ? "bg-[#16181f] border-[#262934] text-zinc-100 placeholder-zinc-500 focus:border-zinc-500"
+                    : "bg-zinc-50 border-zinc-200 text-zinc-900 placeholder-zinc-400 focus:border-zinc-400"
+                }`}
+              />
+            </div>
+
+            {filteredProfiles.length > 0 ? (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[13px]">
+                  <thead>
+                    <tr className={`border-b text-[11px] font-medium ${borderCls} ${mutedCls}`}>
+                      <th className="py-2.5 px-4">Identifier</th>
+                      <th className="py-2.5 px-3">Handles</th>
+                      <th className="py-2.5 px-3">Platforms</th>
+                      <th className="py-2.5 px-3">Last Collected</th>
+                      <th className="py-2.5 px-4 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className={`divide-y ${isDark ? "divide-[#20222b]" : "divide-zinc-100"}`}>
+                    {filteredProfiles.slice(0, 12).map((p) => (
+                      <tr key={p.identifier} className={`transition ${subtleRowHover}`}>
+                        <td className="py-2.5 px-4 font-mono text-[12px] font-medium">{p.identifier}</td>
+                        <td className={`py-2.5 px-3 text-[12px] ${mutedCls}`}>
+                          {(p.usernames && p.usernames.join(", ")) || "—"}
+                        </td>
+                        <td className="py-2.5 px-3 text-[12px]">
+                          <div className="flex flex-wrap gap-1">
+                            {(p.platforms || []).map((plat) => (
+                              <span
+                                key={plat}
+                                className={`px-1.5 py-0.5 rounded text-[11px] border ${
+                                  isDark
+                                    ? "bg-[#16181f] border-[#262934] text-zinc-300"
+                                    : "bg-zinc-50 border-zinc-200 text-zinc-700"
+                                }`}
+                              >
+                                {plat}
+                              </span>
+                            ))}
+                          </div>
+                        </td>
+                        <td className={`py-2.5 px-3 text-[12px] font-mono tabular-nums ${mutedCls}`}>
+                          {p.last_collected ? new Date(p.last_collected).toLocaleDateString() : "—"}
+                        </td>
+                        <td className="py-2.5 px-4 text-right">
+                          <button
+                            onClick={() => navigate(`/recon?tab=username&q=${encodeURIComponent(p.identifier)}`)}
+                            className={`text-[12px] font-medium cursor-pointer transition ${
+                              isDark ? "text-zinc-400 hover:text-white" : "text-zinc-600 hover:text-zinc-950"
+                            }`}
+                          >
+                            Pivot &rarr;
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div className="p-8 text-center">
+                <p className={`text-[13px] ${mutedCls}`}>
+                  No collected profiles yet. Start a scan in{" "}
+                  <button
+                    onClick={() => navigate("/recon")}
+                    className="underline cursor-pointer hover:text-zinc-200"
+                  >
+                    Recon
+                  </button>{" "}
+                  or{" "}
+                  <button
+                    onClick={() => navigate("/datacollection")}
+                    className="underline cursor-pointer hover:text-zinc-200"
+                  >
+                    Collection
+                  </button>
+                  .
+                </p>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>
   );
 };
 
-const TrendSmall = ({ typeKey = "Correlation" }) => {
+const TrendSparkline = ({ typeKey = "Correlation", isDark }) => {
   const [trend, setTrend] = useState(null);
 
   useEffect(() => {
@@ -506,13 +435,16 @@ const TrendSmall = ({ typeKey = "Correlation" }) => {
       .then((res) => res.json())
       .then((data) => {
         if (data && data.dates && data.counts) {
-          setTrend({ labels: data.dates, values: data.counts[typeKey] || Array(data.dates.length).fill(0) });
+          setTrend({
+            labels: data.dates,
+            values: data.counts[typeKey] || Array(data.dates.length).fill(0),
+          });
         }
       })
-      .catch((e) => console.error(e));
+      .catch(() => {});
   }, [typeKey]);
 
-  if (!trend) return <div className="text-slate-500 text-xs">Loading trend...</div>;
+  if (!trend) return <div className="h-[72px] flex items-center text-[12px] text-zinc-500">Loading trend...</div>;
 
   const chartData = {
     labels: trend.labels,
@@ -520,23 +452,25 @@ const TrendSmall = ({ typeKey = "Correlation" }) => {
       {
         label: typeKey,
         data: trend.values,
-        borderColor: "rgba(56, 189, 248, 0.9)",
-        backgroundColor: "rgba(56, 189, 248, 0.14)",
-        tension: 0.35,
+        borderColor: isDark ? "#a1a1aa" : "#18181b",
+        backgroundColor: isDark ? "rgba(161, 161, 170, 0.08)" : "rgba(24, 24, 27, 0.06)",
+        fill: true,
+        tension: 0.3,
         pointRadius: 0,
-        borderWidth: 2,
+        pointHoverRadius: 3,
+        borderWidth: 1.5,
       },
     ],
   };
 
   const opts = {
     plugins: { legend: { display: false } },
-    scales: { x: { display: false }, y: { display: false } },
+    scales: { x: { display: false }, y: { display: false, beginAtZero: true } },
     maintainAspectRatio: false,
   };
 
   return (
-    <div style={{ height: 60 }}>
+    <div style={{ height: 72 }}>
       <Line data={chartData} options={opts} />
     </div>
   );

@@ -630,49 +630,53 @@ const IntelligenceAnalysis = () => {
   };
 
   return (
-    <div className={`flex h-screen overflow-hidden ${isDark ? "sh-canvas text-slate-100" : "sh-canvas-light text-slate-900"}`}>
+    <div className="flex h-screen overflow-hidden app-shell">
       <Sidebar />
-      <div className="flex-1 flex flex-col p-6 overflow-auto min-h-0">
+      <div className="flex-1 flex flex-col px-6 py-4 overflow-auto min-h-0">
         <Topbar />
 
-        <h1 className="text-3xl font-bold mb-6 bg-gradient-to-r from-blue-400 to-blue-600 bg-clip-text text-transparent">
+        <div className="max-w-[1360px] w-full mx-auto">
+        <h1 className="text-xl font-semibold tracking-tight mb-1">
           Threat Intelligence
         </h1>
+        <p className={`text-[13px] mb-5 ${isDark ? "text-zinc-400" : "text-zinc-500"}`}>
+          Single and bulk indicator enrichment with CISA KEV, FIRST EPSS, InternetDB, and STIX 2.1 export.
+        </p>
 
         {/* Tabs + Standard CTI Exports */}
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
-          <div className="flex flex-wrap gap-2">
+        <div className={`flex flex-wrap items-center justify-between gap-3 mb-5 border-b ${isDark ? "border-[#20222b]" : "border-zinc-200"}`}>
+          <div className="flex items-center gap-6 -mb-px">
             {[
               { id: "lookup", label: "IOC Lookup" },
-              { id: "bulk", label: "Bulk / Log Extractor" },
+              { id: "bulk", label: "Bulk Extractor" },
               { id: "cve", label: "CVE Search" },
               { id: "history", label: "History" },
             ].map(tab => (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
-                className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+                className={`pb-2.5 text-[13px] font-medium border-b-2 transition cursor-pointer ${
                   activeTab === tab.id
-                    ? "bg-blue-600 text-white"
-                    : isDark ? "bg-white/5 text-gray-400 hover:bg-white/10" : "bg-gray-200 text-gray-600 hover:bg-gray-300"
+                    ? isDark ? "border-zinc-100 text-zinc-100" : "border-zinc-900 text-zinc-900"
+                    : isDark ? "border-transparent text-zinc-400 hover:text-zinc-200" : "border-transparent text-zinc-500 hover:text-zinc-800"
                 }`}
               >
                 {tab.label}
               </button>
             ))}
           </div>
-          <div className="flex gap-2">
+          <div className="flex gap-2 pb-2">
             <button
               onClick={() => handleExport("stix")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${isDark ? "bg-white/5 border-white/15 hover:bg-white/10 text-blue-300" : "bg-white border-gray-300 hover:bg-gray-100 text-blue-700"}`}
-              title="Export IOCs as STIX 2.1 JSON Bundle (OpenCTI / MISP / Sentinel compatible)"
+              className={`h-8 px-3 rounded-md text-[12px] font-medium border transition cursor-pointer ${isDark ? "bg-[#111217] border-[#262934] hover:bg-[#1b1e27] text-zinc-300" : "bg-white border-zinc-200 hover:bg-zinc-50 text-zinc-700"}`}
+              title="Export IOCs as STIX 2.1 JSON Bundle"
             >
               Export STIX 2.1
             </button>
             <button
               onClick={() => handleExport("csv")}
-              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${isDark ? "bg-white/5 border-white/15 hover:bg-white/10 text-emerald-300" : "bg-white border-gray-300 hover:bg-gray-100 text-emerald-700"}`}
-              title="Export IOCs as RFC-4180 CSV"
+              className={`h-8 px-3 rounded-md text-[12px] font-medium border transition cursor-pointer ${isDark ? "bg-[#111217] border-[#262934] hover:bg-[#1b1e27] text-zinc-300" : "bg-white border-zinc-200 hover:bg-zinc-50 text-zinc-700"}`}
+              title="Export IOCs as CSV"
             >
               Export CSV
             </button>
@@ -908,23 +912,7 @@ const IntelligenceAnalysis = () => {
           </div>
         )}
 
-        {/* Spacer pushes footer to bottom */}
-        <div className="flex-1" />
-
-        {/* Navigation */}
-        <div className={`mt-4 pt-4 flex justify-between items-center border-t ${isDark ? "border-white/5" : "border-gray-200"}`}>
-          <button onClick={() => navigate('/data-preview')} className={`px-4 py-2 rounded-full font-medium shadow ${isDark ? "bg-gray-700 hover:bg-gray-600 text-white" : "bg-gray-100 hover:bg-gray-200 text-gray-800"}`}>
-            &larr; Data Preview
-          </button>
-          <button onClick={() => navigate('/node-visualization')} className={`px-5 py-3 rounded-full font-semibold shadow-lg ${isDark ? "bg-gray-700 hover:bg-gray-600 text-white" : "bg-blue-600 hover:bg-blue-500 text-white"}`}>
-            Node Visualization &rarr;
-          </button>
         </div>
-
-        {/* Footer */}
-        <p className="text-gray-600 text-xs py-4 text-center font-mono">
-          © ShadowHorn — Secure Intelligence Platform 2026
-        </p>
       </div>
 
       {/* New Investigation Modal */}

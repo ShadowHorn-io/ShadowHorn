@@ -5,79 +5,30 @@ import { ThemeContext } from "../contexts/ThemeContext";
 
 const NAV_GROUPS = [
   {
-    section: "Overview",
+    section: "Workspace",
     items: [
       {
         to: "/dashboard",
-        label: "Command Center",
+        label: "Overview",
         icon: (
           <>
-            <rect x="3" y="3" width="7" height="7" rx="1.5" />
-            <rect x="14" y="3" width="7" height="7" rx="1.5" />
-            <rect x="3" y="14" width="7" height="7" rx="1.5" />
-            <rect x="14" y="14" width="7" height="7" rx="1.5" />
+            <rect x="3" y="3" width="7" height="7" rx="1" />
+            <rect x="14" y="3" width="7" height="7" rx="1" />
+            <rect x="3" y="14" width="7" height="7" rx="1" />
+            <rect x="14" y="14" width="7" height="7" rx="1" />
           </>
         ),
       },
-    ],
-  },
-  {
-    section: "Recon & OSINT",
-    items: [
       {
         to: "/recon",
-        label: "Recon Suite",
-        badge: "KEYLESS",
+        label: "Recon",
         icon: (
           <>
             <circle cx="11" cy="11" r="7" />
             <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35" />
-            <path strokeLinecap="round" strokeLinejoin="round" d="M11 8v6M8 11h6" />
           </>
         ),
       },
-      {
-        to: "/datacollection",
-        label: "Data Collection",
-        icon: (
-          <>
-            <path strokeLinecap="round" strokeLinejoin="round" d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
-            <polyline points="7 10 12 15 17 10" strokeLinecap="round" strokeLinejoin="round" />
-            <line x1="12" y1="15" x2="12" y2="3" strokeLinecap="round" strokeLinejoin="round" />
-          </>
-        ),
-      },
-      {
-        to: "/datacorrelation",
-        label: "Data Correlation",
-        icon: (
-          <>
-            <circle cx="6" cy="6" r="3" />
-            <circle cx="18" cy="18" r="3" />
-            <circle cx="18" cy="6" r="3" />
-            <path strokeLinecap="round" strokeLinejoin="round" d="M8.59 7.41L15.42 16.59M15 6H9" />
-          </>
-        ),
-      },
-      {
-        to: "/node-visualization",
-        label: "Entity Graph",
-        icon: (
-          <>
-            <circle cx="12" cy="12" r="2.5" />
-            <circle cx="5" cy="6" r="2" />
-            <circle cx="19" cy="6" r="2" />
-            <circle cx="5" cy="18" r="2" />
-            <circle cx="19" cy="18" r="2" />
-            <path strokeLinecap="round" strokeLinejoin="round" d="M6.8 7.4L10.1 10.3M17.2 7.4L13.9 10.3M6.8 16.6L10.1 13.7M17.2 16.6L13.9 13.7" />
-          </>
-        ),
-      },
-    ],
-  },
-  {
-    section: "Threat Intel",
-    items: [
       {
         to: "/intelligence",
         label: "Threat Intel",
@@ -90,12 +41,54 @@ const NAV_GROUPS = [
         ),
       },
       {
+        to: "/node-visualization",
+        label: "Entity Graph",
+        icon: (
+          <>
+            <circle cx="12" cy="12" r="2.2" />
+            <circle cx="5" cy="6" r="1.8" />
+            <circle cx="19" cy="6" r="1.8" />
+            <circle cx="5" cy="18" r="1.8" />
+            <circle cx="19" cy="18" r="1.8" />
+            <path strokeLinecap="round" d="M6.6 7.3L10.2 10.4M17.4 7.3L13.8 10.4M6.6 16.7L10.2 13.6M17.4 16.7L13.8 13.6" />
+          </>
+        ),
+      },
+    ],
+  },
+  {
+    section: "Investigations",
+    items: [
+      {
+        to: "/datacollection",
+        label: "Collection",
+        icon: (
+          <>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" strokeLinecap="round" strokeLinejoin="round" />
+            <line x1="12" y1="15" x2="12" y2="3" strokeLinecap="round" strokeLinejoin="round" />
+          </>
+        ),
+      },
+      {
+        to: "/datacorrelation",
+        label: "Correlation",
+        icon: (
+          <>
+            <circle cx="6" cy="6" r="2.5" />
+            <circle cx="18" cy="18" r="2.5" />
+            <circle cx="18" cy="6" r="2.5" />
+            <path strokeLinecap="round" d="M8.2 7.2L15.8 16.8M15.5 6H8.5" />
+          </>
+        ),
+      },
+      {
         to: "/data-preview",
-        label: "Data Preview",
+        label: "Data Explorer",
         icon: (
           <>
             <rect x="3" y="4" width="18" height="16" rx="2" />
-            <path strokeLinecap="round" strokeLinejoin="round" d="M3 10h18M9 10v10" />
+            <path strokeLinecap="round" d="M3 10h18M9 10v10" />
           </>
         ),
       },
@@ -106,8 +99,8 @@ const NAV_GROUPS = [
           <>
             <path strokeLinecap="round" strokeLinejoin="round" d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z" />
             <polyline points="14 2 14 8 20 8" strokeLinecap="round" strokeLinejoin="round" />
-            <line x1="8" y1="13" x2="16" y2="13" strokeLinecap="round" strokeLinejoin="round" />
-            <line x1="8" y1="17" x2="13" y2="17" strokeLinecap="round" strokeLinejoin="round" />
+            <line x1="8" y1="13" x2="16" y2="13" strokeLinecap="round" />
+            <line x1="8" y1="17" x2="13" y2="17" strokeLinecap="round" />
           </>
         ),
       },
@@ -116,6 +109,17 @@ const NAV_GROUPS = [
   {
     section: "System",
     items: [
+      {
+        to: "/data-management",
+        label: "Storage",
+        icon: (
+          <>
+            <ellipse cx="12" cy="5" rx="7" ry="3" />
+            <path d="M5 12c0 1.66 3.13 3 7 3s7-1.34 7-3" />
+            <path d="M5 5v14c0 1.66 3.13 3 7 3s7-1.34 7-3V5" />
+          </>
+        ),
+      },
       {
         to: "/settings",
         label: "Settings",
@@ -153,49 +157,29 @@ const Sidebar = () => {
   return (
     <aside
       className={`${
-        collapsed ? "w-[74px]" : "w-64"
-      } shrink-0 flex flex-col h-screen transition-all duration-200 border-r select-none ${
+        collapsed ? "w-[60px]" : "w-[232px]"
+      } shrink-0 flex flex-col h-screen transition-[width] duration-150 border-r select-none ${
         isDark
-          ? "bg-[#080d1a]/95 border-slate-800/80 text-slate-100"
-          : "bg-white/95 border-slate-200 text-slate-900"
+          ? "bg-[#0d0e12] border-[#20222b] text-zinc-200"
+          : "bg-white border-zinc-200 text-zinc-900"
       }`}
     >
-      {/* Brand Header */}
+      {/* Brand Row */}
       <div
-        className={`flex items-center ${
-          collapsed ? "justify-center px-2" : "justify-between px-4"
-        } h-16 border-b ${isDark ? "border-slate-800/70" : "border-slate-200/80"}`}
+        className={`h-14 flex items-center ${
+          collapsed ? "justify-center px-2" : "justify-between px-3.5"
+        } border-b ${isDark ? "border-[#20222b]" : "border-zinc-200"}`}
       >
         <div className="flex items-center gap-2.5 min-w-0">
-          <div
-            className={`w-9 h-9 rounded-xl p-0.5 shrink-0 flex items-center justify-center ring-1 ${
-              isDark
-                ? "bg-gradient-to-br from-blue-500/25 to-cyan-500/15 ring-cyan-400/30 shadow-[0_0_18px_rgba(14,165,233,0.22)]"
-                : "bg-blue-50 ring-blue-200"
-            }`}
-          >
-            <img src={logo} alt="ShadowHorn" className="w-7 h-7 rounded-lg object-cover" />
-          </div>
+          <img
+            src={logo}
+            alt="ShadowHorn"
+            className="w-6 h-6 rounded-md object-cover shrink-0"
+          />
           {!collapsed && (
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="font-display font-bold text-base tracking-tight truncate">
-                  ShadowHorn
-                </span>
-                <span
-                  className={`px-1.5 py-0.5 text-[9px] font-mono font-semibold rounded border ${
-                    isDark
-                      ? "bg-cyan-500/10 text-cyan-300 border-cyan-500/30"
-                      : "bg-blue-50 text-blue-700 border-blue-200"
-                  }`}
-                >
-                  v1.2
-                </span>
-              </div>
-              <p className={`text-[10px] tracking-wide uppercase ${isDark ? "text-slate-500" : "text-slate-400"}`}>
-                OSINT &amp; CTI Suite
-              </p>
-            </div>
+            <span className="font-semibold text-[14px] tracking-tight truncate">
+              ShadowHorn
+            </span>
           )}
         </div>
 
@@ -204,110 +188,94 @@ const Sidebar = () => {
             aria-label="Collapse sidebar"
             title="Collapse sidebar"
             onClick={() => setCollapsed(true)}
-            className={`p-1.5 rounded-lg transition cursor-pointer ${
+            className={`p-1 rounded-md transition cursor-pointer ${
               isDark
-                ? "text-slate-400 hover:text-white hover:bg-white/5"
-                : "text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                ? "text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.06]"
+                : "text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100"
             }`}
           >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <line x1="9" y1="3" x2="9" y2="21" />
             </svg>
           </button>
         )}
       </div>
 
       {collapsed && (
-        <div className="flex justify-center py-2 border-b border-transparent">
+        <div className="flex justify-center pt-2">
           <button
             aria-label="Expand sidebar"
             title="Expand sidebar"
             onClick={() => setCollapsed(false)}
-            className={`p-1.5 rounded-lg transition cursor-pointer ${
+            className={`p-1.5 rounded-md transition cursor-pointer ${
               isDark
-                ? "text-slate-400 hover:text-white hover:bg-white/5"
-                : "text-slate-500 hover:text-slate-900 hover:bg-slate-100"
+                ? "text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.06]"
+                : "text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100"
             }`}
           >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+              <rect x="3" y="3" width="18" height="18" rx="2" />
+              <line x1="9" y1="3" x2="9" y2="21" />
             </svg>
           </button>
         </div>
       )}
 
-      {/* Navigation Groups */}
-      <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
+      {/* Navigation */}
+      <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-5">
         {NAV_GROUPS.map((group) => (
           <div key={group.section}>
             {!collapsed && (
               <div
-                className={`px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] ${
-                  isDark ? "text-slate-500" : "text-slate-400"
+                className={`px-2.5 mb-1.5 text-[11px] font-medium ${
+                  isDark ? "text-zinc-500" : "text-zinc-400"
                 }`}
               >
                 {group.section}
               </div>
             )}
-            <div className="space-y-1">
-              {group.items.map(({ to, label, icon, badge }) => (
+            <div className="space-y-0.5">
+              {group.items.map(({ to, label, icon }) => (
                 <NavLink
                   key={to}
                   to={to}
                   title={collapsed ? label : undefined}
                   className={({ isActive }) =>
-                    `group relative flex items-center ${
-                      collapsed ? "justify-center px-2" : "px-3"
-                    } py-2 rounded-xl text-[13px] font-medium transition-all duration-150 ${
+                    `flex items-center ${
+                      collapsed ? "justify-center px-2" : "px-2.5"
+                    } py-1.5 rounded-md text-[13px] transition-colors ${
                       isActive
                         ? isDark
-                          ? "bg-gradient-to-r from-blue-600/20 via-cyan-500/10 to-transparent text-cyan-300 ring-1 ring-cyan-500/25 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                          : "bg-blue-50 text-blue-700 ring-1 ring-blue-200"
+                          ? "bg-white/[0.08] text-zinc-100 font-medium"
+                          : "bg-zinc-100 text-zinc-950 font-medium"
                         : isDark
-                        ? "text-slate-400 hover:text-slate-100 hover:bg-white/[0.04]"
-                        : "text-slate-600 hover:text-slate-900 hover:bg-slate-100"
+                        ? "text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.04]"
+                        : "text-zinc-600 hover:text-zinc-950 hover:bg-zinc-100/70"
                     }`
                   }
                 >
                   {({ isActive }) => (
                     <>
-                      {isActive && (
-                        <span className="absolute left-0 top-2 bottom-2 w-[3px] rounded-r-full bg-gradient-to-b from-cyan-400 to-blue-500" />
-                      )}
                       <svg
                         xmlns="http://www.w3.org/2000/svg"
-                        className={`h-[18px] w-[18px] shrink-0 transition-colors ${
+                        className={`h-4 w-4 shrink-0 ${
                           isActive
                             ? isDark
-                              ? "text-cyan-400"
-                              : "text-blue-600"
+                              ? "text-zinc-100"
+                              : "text-zinc-900"
                             : isDark
-                            ? "text-slate-400 group-hover:text-slate-200"
-                            : "text-slate-500 group-hover:text-slate-800"
+                            ? "text-zinc-500"
+                            : "text-zinc-400"
                         }`}
                         viewBox="0 0 24 24"
                         fill="none"
                         stroke="currentColor"
-                        strokeWidth="1.9"
+                        strokeWidth="1.75"
                       >
                         {icon}
                       </svg>
-                      {!collapsed && (
-                        <>
-                          <span className="ml-3 flex-1 truncate">{label}</span>
-                          {badge && (
-                            <span
-                              className={`px-1.5 py-0.5 text-[9px] font-mono font-bold rounded-md border ${
-                                isDark
-                                  ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                                  : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                              }`}
-                            >
-                              {badge}
-                            </span>
-                          )}
-                        </>
-                      )}
+                      {!collapsed && <span className="ml-2.5 truncate">{label}</span>}
                     </>
                   )}
                 </NavLink>
@@ -317,25 +285,15 @@ const Sidebar = () => {
         ))}
       </nav>
 
-      {/* Bottom Engine Badge */}
+      {/* Quiet Version Footer */}
       {!collapsed && (
         <div
-          className={`p-3 m-2.5 rounded-xl border text-[11px] ${
-            isDark
-              ? "bg-slate-900/70 border-slate-800/80 text-slate-400"
-              : "bg-slate-50 border-slate-200 text-slate-600"
+          className={`px-3.5 py-2.5 border-t flex items-center justify-between text-[11px] ${
+            isDark ? "border-[#20222b] text-zinc-500" : "border-zinc-200 text-zinc-400"
           }`}
         >
-          <div className="flex items-center justify-between mb-1">
-            <span className="font-semibold text-xs flex items-center gap-1.5">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 sh-pulse-dot" />
-              <span className={isDark ? "text-slate-200" : "text-slate-800"}>Keyless Engine</span>
-            </span>
-            <span className="font-mono text-[10px] text-cyan-400">126+ Sites</span>
-          </div>
-          <p className="text-[10px] leading-relaxed opacity-80">
-            Press <kbd className={`px-1 py-0.5 rounded font-mono text-[9px] border ${isDark ? "bg-slate-800 border-slate-700 text-slate-200" : "bg-white border-slate-300 text-slate-700"}`}>Ctrl+K</kbd> anywhere to pivot instantly.
-          </p>
+          <span>Local Workspace</span>
+          <span className="font-mono">v1.2</span>
         </div>
       )}
     </aside>

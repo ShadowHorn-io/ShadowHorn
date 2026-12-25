@@ -42,9 +42,11 @@ function App() {
         <ErrorBoundary>
           <Suspense
             fallback={
-              <div className="flex flex-col items-center justify-center gap-3 min-h-screen sh-canvas text-slate-200">
-                <div className="w-8 h-8 rounded-full border-2 border-cyan-500/30 border-t-cyan-400 animate-spin" />
-                <span className="font-mono text-xs tracking-wider text-slate-400">LOADING SHADOWHORN MODULE...</span>
+              <div className="flex items-center justify-center min-h-screen app-shell">
+                <div className="flex items-center gap-2.5 text-sm text-zinc-400">
+                  <div className="w-4 h-4 rounded-full border-2 border-zinc-700 border-t-zinc-200 animate-spin" />
+                  <span>Loading workspace...</span>
+                </div>
               </div>
             }
           >

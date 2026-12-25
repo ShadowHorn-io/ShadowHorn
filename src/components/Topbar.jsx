@@ -1,10 +1,35 @@
 import React, { useState, useEffect, useRef, useContext } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import logo from "../assets/logo.png";
 import { ThemeContext } from "../contexts/ThemeContext";
 import { clearAuth } from "../utils/auth";
 
-function classifyQuickTarget(raw) {
+const ROUTE_TITLES = {
+  "/dashboard": "Overview",
+  "/recon": "Recon",
+  "/intelligence": "Threat Intel",
+  "/node-visualization": "Entity Graph",
+  "/datacollection": "Collection",
+  "/datacorrelation": "Correlation",
+  "/data-preview": "Data Explorer",
+  "/reports": "Reports",
+  "/data-management": "Storage",
+  "/settings": "Settings",
+  "/about": "About",
+};
+
+const QUICK_PAGES = [
+  { label: "Overview", path: "/dashboard", hint: "Workspace metrics & activity" },
+  { label: "Recon — Username Search", path: "/recon?tab=username", hint: "126+ platforms" },
+  { label: "Recon — Email Investigation", path: "/recon?tab=email", hint: "DNS, PGP, breaches, stealers" },
+  { label: "Recon — Domain & Infrastructure", path: "/recon?tab=domain", hint: "DNS, crt.sh, RDAP, TLS, ports" },
+  { label: "Threat Intel — IOC Lookup", path: "/intelligence", hint: "IP, domain, hash, CVE enrichment" },
+  { label: "Threat Intel — Bulk Log Extractor", path: "/intelligence?tab=bulk", hint: "Defanged log parsing & STIX export" },
+  { label: "Entity Graph", path: "/node-visualization", hint: "Interactive relationship pivot graph" },
+  { label: "Settings", path: "/settings", hint: "API keys & account security" },
+];
+
+function classifyTarget(raw) {
   const cleaned = (raw || "")
     .trim()
     .replace(/^hxxps/i, "https")
@@ -18,107 +43,85 @@ function classifyQuickTarget(raw) {
   if (/^CVE-\d{4}-\d{4,}$/i.test(cleaned)) {
     return {
       kind: "CVE",
-      badgeClass: "bg-red-500/20 text-red-300 border-red-500/35",
       route: `/intelligence?ioc=${encodeURIComponent(cleaned.toUpperCase())}`,
-      hint: "Threat Intel (NVD + KEV + EPSS)",
+      description: "Inspect in Threat Intel (NVD, CISA KEV, EPSS)",
     };
   }
   if (/^[0-9a-fA-F]{32}$|^[0-9a-fA-F]{40}$|^[0-9a-fA-F]{64}$/.test(cleaned)) {
     return {
-      kind: "HASH",
-      badgeClass: "bg-orange-500/20 text-orange-300 border-orange-500/35",
+      kind: "Hash",
       route: `/intelligence?ioc=${encodeURIComponent(cleaned)}`,
-      hint: "Threat Intel Lookup",
+      description: "Lookup file hash in Threat Intel",
     };
   }
   if (/^(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$/.test(cleaned)) {
     return {
       kind: "IP",
-      badgeClass: "bg-cyan-500/20 text-cyan-300 border-cyan-500/35",
       route: `/intelligence?ioc=${encodeURIComponent(cleaned)}`,
       altRoute: `/recon?tab=domain&q=${encodeURIComponent(cleaned)}`,
-      hint: "Threat Intel (InternetDB + Abuse)",
+      description: "Lookup IP reputation & ports",
     };
   }
   if (/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleaned)) {
     return {
-      kind: "EMAIL",
-      badgeClass: "bg-pink-500/20 text-pink-300 border-pink-500/35",
+      kind: "Email",
       route: `/recon?tab=email&q=${encodeURIComponent(cleaned)}`,
-      hint: "Email Intel (7 Keyless Probes)",
+      description: "Run email intelligence checks",
     };
   }
-  if (/^https?:\/\//i.test(cleaned)) {
+  if (
+    /^https?:\/\//i.test(cleaned) ||
+    /^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,}$/.test(cleaned)
+  ) {
     return {
-      kind: "URL",
-      badgeClass: "bg-purple-500/20 text-purple-300 border-purple-500/35",
+      kind: "Domain",
       route: `/recon?tab=domain&q=${encodeURIComponent(cleaned)}`,
-      hint: "Domain & Infra Recon",
-    };
-  }
-  if (/^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,}$/.test(cleaned)) {
-    return {
-      kind: "DOMAIN",
-      badgeClass: "bg-purple-500/20 text-purple-300 border-purple-500/35",
-      route: `/recon?tab=domain&q=${encodeURIComponent(cleaned)}`,
-      hint: "Domain, CT, TLS & Ports",
+      description: "Enumerate DNS, subdomains, TLS & ports",
     };
   }
   const handle = cleaned.replace(/^@/, "");
   return {
-    kind: "HANDLE",
-    badgeClass: "bg-blue-500/20 text-blue-300 border-blue-500/35",
+    kind: "Username",
     route: `/recon?tab=username&q=${encodeURIComponent(handle)}`,
-    hint: "Username Hunter (126+ Sites)",
+    description: `Search @${handle} across 126+ platforms`,
   };
 }
 
 const Topbar = () => {
-  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [focused, setFocused] = useState(false);
-  const [engineOnline, setEngineOnline] = useState(null);
-  const inputRef = useRef(null);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const paletteInputRef = useRef(null);
   const menuRef = useRef(null);
   const { theme, toggleTheme } = useContext(ThemeContext);
   const isDark = theme === "dark";
   const navigate = useNavigate();
+  const location = useLocation();
 
-  const detected = classifyQuickTarget(query);
-
-  useEffect(() => {
-    let active = true;
-    fetch("/api/health")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d) => {
-        if (active) setEngineOnline(!!(d && d.status === "ok"));
-      })
-      .catch(() => {
-        if (active) setEngineOnline(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const pageTitle = ROUTE_TITLES[location.pathname] || "Workspace";
+  const detected = classifyTarget(query);
 
   useEffect(() => {
     const onKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        inputRef.current?.focus();
-        inputRef.current?.select();
-      } else if (
-        e.key === "/" &&
-        document.activeElement?.tagName !== "INPUT" &&
-        document.activeElement?.tagName !== "TEXTAREA"
-      ) {
-        e.preventDefault();
-        inputRef.current?.focus();
+        setPaletteOpen((v) => !v);
+      } else if (e.key === "Escape") {
+        setPaletteOpen(false);
+        setDropdownOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  useEffect(() => {
+    if (paletteOpen) {
+      setTimeout(() => paletteInputRef.current?.focus(), 20);
+    } else {
+      setQuery("");
+    }
+  }, [paletteOpen]);
 
   useEffect(() => {
     const onDocClick = (e) => {
@@ -130,13 +133,17 @@ const Topbar = () => {
     return () => document.removeEventListener("mousedown", onDocClick);
   }, []);
 
-  const handleQuickLaunch = (e) => {
-    e.preventDefault();
-    if (!detected) return;
-    navigate(detected.route);
+  const go = (dest) => {
+    setPaletteOpen(false);
     setQuery("");
-    setFocused(false);
-    inputRef.current?.blur();
+    navigate(dest);
+  };
+
+  const handlePaletteSubmit = (e) => {
+    e.preventDefault();
+    if (detected) {
+      go(detected.route);
+    }
   };
 
   const handleLogout = () => {
@@ -146,268 +153,249 @@ const Topbar = () => {
     window.location.reload();
   };
 
-  const itemCls = `flex items-center gap-2.5 px-3.5 py-2 rounded-lg text-[13px] cursor-pointer transition ${
-    isDark ? "hover:bg-white/[0.06] text-slate-200" : "hover:bg-slate-100 text-slate-700"
+  const matchingPages = query.trim()
+    ? QUICK_PAGES.filter(
+        (p) =>
+          p.label.toLowerCase().includes(query.trim().toLowerCase()) ||
+          p.hint.toLowerCase().includes(query.trim().toLowerCase())
+      )
+    : QUICK_PAGES;
+
+  const menuItemCls = `flex items-center gap-2.5 px-3 py-1.5 rounded-md text-[13px] cursor-pointer transition ${
+    isDark ? "text-zinc-300 hover:bg-white/[0.06] hover:text-white" : "text-zinc-700 hover:bg-zinc-100"
   }`;
 
   return (
-    <header className="flex flex-wrap items-center justify-between gap-3 mb-6 relative z-30">
-      {/* Universal Command Search Bar */}
-      <form
-        onSubmit={handleQuickLaunch}
-        className={`relative flex-1 min-w-[260px] max-w-xl flex items-center rounded-xl border transition-all duration-150 ${
-          focused
-            ? isDark
-              ? "bg-[#0c1326] border-cyan-400/60 shadow-[0_0_0_3px_rgba(34,211,238,0.12)]"
-              : "bg-white border-blue-500 shadow-[0_0_0_3px_rgba(59,130,246,0.12)]"
-            : isDark
-            ? "bg-[#0c1222]/85 border-slate-800/90 hover:border-slate-700"
-            : "bg-white border-slate-200 hover:border-slate-300 shadow-xs"
+    <>
+      <header
+        className={`flex items-center justify-between gap-4 pb-4 mb-6 border-b ${
+          isDark ? "border-[#20222b]" : "border-zinc-200"
         }`}
       >
-        <svg
-          className={`w-4 h-4 ml-3.5 shrink-0 ${focused ? "text-cyan-400" : isDark ? "text-slate-500" : "text-slate-400"}`}
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth="2"
-        >
-          <circle cx="11" cy="11" r="7" />
-          <path strokeLinecap="round" strokeLinejoin="round" d="M21 21l-4.35-4.35" />
-        </svg>
-
-        <input
-          ref={inputRef}
-          type="text"
-          value={query}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setTimeout(() => setFocused(false), 150)}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Escape") {
-              setFocused(false);
-              inputRef.current?.blur();
-            }
-          }}
-          placeholder="Quick pivot: @username, email, domain, IP, hash, or CVE..."
-          className={`w-full bg-transparent px-3 py-2.5 text-[13px] focus:outline-none ${
-            isDark ? "text-slate-100 placeholder-slate-500" : "text-slate-900 placeholder-slate-400"
-          }`}
-        />
-
-        {detected ? (
-          <div className="flex items-center gap-1.5 pr-2 shrink-0">
-            <span
-              className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border ${detected.badgeClass}`}
-            >
-              {detected.kind}
-            </span>
-            <button
-              type="submit"
-              className="px-2.5 py-1 rounded-lg bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 text-white text-[11px] font-semibold cursor-pointer transition"
-            >
-              Run ↵
-            </button>
-          </div>
-        ) : (
-          <div className="pr-3 shrink-0 hidden sm:flex items-center gap-1">
-            <kbd
-              className={`px-1.5 py-0.5 rounded text-[10px] font-mono border ${
-                isDark
-                  ? "bg-slate-900 border-slate-700 text-slate-400"
-                  : "bg-slate-100 border-slate-200 text-slate-500"
-              }`}
-            >
-              Ctrl+K
-            </kbd>
-          </div>
-        )}
-
-        {/* Instant routing hint popover */}
-        {focused && detected && (
-          <div
-            className={`absolute left-0 right-0 top-full mt-2 rounded-xl border p-2 shadow-2xl z-50 text-xs ${
-              isDark
-                ? "bg-[#0b1121] border-slate-700/80 text-slate-200"
-                : "bg-white border-slate-200 text-slate-700"
-            }`}
-          >
-            <button
-              type="button"
-              onMouseDown={() => {
-                navigate(detected.route);
-                setQuery("");
-                setFocused(false);
-              }}
-              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg transition cursor-pointer ${
-                isDark ? "hover:bg-white/[0.06]" : "hover:bg-slate-100"
-              }`}
-            >
-              <span className="flex items-center gap-2 min-w-0">
-                <span className={`px-1.5 py-0.5 rounded font-mono text-[10px] font-bold border ${detected.badgeClass}`}>
-                  {detected.kind}
-                </span>
-                <span className="font-mono truncate">{query.trim()}</span>
-              </span>
-              <span className={`text-[11px] shrink-0 ml-2 ${isDark ? "text-cyan-400" : "text-blue-600"}`}>
-                {detected.hint} &rarr;
-              </span>
-            </button>
-            {detected.altRoute && (
-              <button
-                type="button"
-                onMouseDown={() => {
-                  navigate(detected.altRoute);
-                  setQuery("");
-                  setFocused(false);
-                }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg transition cursor-pointer mt-1 ${
-                  isDark ? "hover:bg-white/[0.06]" : "hover:bg-slate-100"
-                }`}
-              >
-                <span className="font-mono truncate opacity-80">{query.trim()}</span>
-                <span className="text-[11px] text-purple-400 shrink-0 ml-2">
-                  Infra Recon (Ports / RDAP / TLS) &rarr;
-                </span>
-              </button>
-            )}
-          </div>
-        )}
-      </form>
-
-      {/* Right Status + Controls */}
-      <div className="flex items-center gap-2.5">
-        {/* Live API Engine Status */}
-        <div
-          className={`hidden md:flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-medium ${
-            engineOnline === false
-              ? isDark
-                ? "bg-red-500/10 border-red-500/30 text-red-300"
-                : "bg-red-50 border-red-200 text-red-700"
-              : isDark
-              ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-300"
-              : "bg-emerald-50 border-emerald-200 text-emerald-700"
-          }`}
-          title="ShadowHorn Backend & MongoDB Status"
-        >
-          <span
-            className={`w-2 h-2 rounded-full ${
-              engineOnline === false ? "bg-red-400" : "bg-emerald-400 sh-pulse-dot"
-            }`}
-          />
-          <span className="font-mono text-[11px]">
-            {engineOnline === false ? "Engine Offline" : "Engine Online"}
+        {/* Breadcrumb */}
+        <div className="flex items-center gap-2 text-[13px] min-w-0">
+          <span className={isDark ? "text-zinc-500" : "text-zinc-400"}>ShadowHorn</span>
+          <span className={isDark ? "text-zinc-700" : "text-zinc-300"}>/</span>
+          <span className={`font-medium truncate ${isDark ? "text-zinc-100" : "text-zinc-900"}`}>
+            {pageTitle}
           </span>
         </div>
 
-        {/* 1-Click Theme Toggle */}
-        <button
-          onClick={toggleTheme}
-          title={isDark ? "Switch to Light Theme" : "Switch to Dark Theme"}
-          aria-label="Toggle theme"
-          className={`w-10 h-10 rounded-xl border flex items-center justify-center transition cursor-pointer ${
-            isDark
-              ? "bg-[#0c1222]/85 border-slate-800 text-slate-300 hover:text-cyan-300 hover:border-slate-700"
-              : "bg-white border-slate-200 text-slate-600 hover:text-blue-600 hover:border-slate-300"
-          }`}
-        >
-          {isDark ? (
-            <svg className="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <circle cx="12" cy="12" r="4" />
-              <path strokeLinecap="round" d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-            </svg>
-          ) : (
-            <svg className="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" />
-            </svg>
-          )}
-        </button>
-
-        {/* Account Menu */}
-        <div className="relative" ref={menuRef}>
+        {/* Right Controls */}
+        <div className="flex items-center gap-2">
+          {/* Quiet Command Palette Trigger */}
           <button
-            className={`h-10 pl-1.5 pr-2.5 rounded-xl border cursor-pointer transition flex items-center gap-2 ${
+            onClick={() => setPaletteOpen(true)}
+            className={`flex items-center justify-between gap-6 px-3 h-8 rounded-md border text-[12px] transition cursor-pointer ${
               isDark
-                ? "bg-[#0c1222]/85 border-slate-800 hover:border-cyan-500/40"
-                : "bg-white border-slate-200 hover:border-blue-400"
+                ? "bg-[#111217] border-[#20222b] text-zinc-400 hover:border-[#2e313d] hover:text-zinc-200"
+                : "bg-white border-zinc-200 text-zinc-500 hover:border-zinc-300 hover:text-zinc-800"
             }`}
-            onClick={() => setDropdownOpen(!dropdownOpen)}
           >
-            <img src={logo} alt="ShadowHorn" className="w-7 h-7 rounded-lg object-cover" />
-            <span className={`text-xs font-semibold hidden sm:inline ${isDark ? "text-slate-200" : "text-slate-800"}`}>
-              Analyst
+            <span className="flex items-center gap-2">
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="11" cy="11" r="7" />
+                <path strokeLinecap="round" d="M21 21l-4.35-4.35" />
+              </svg>
+              <span className="hidden sm:inline">Search target or jump...</span>
+              <span className="sm:hidden">Search...</span>
             </span>
-            <svg
-              className={`w-3.5 h-3.5 transition-transform ${dropdownOpen ? "rotate-180" : ""} ${
-                isDark ? "text-slate-400" : "text-slate-500"
+            <kbd
+              className={`hidden sm:inline px-1.5 py-0.5 rounded font-mono text-[10px] border ${
+                isDark
+                  ? "bg-[#16181f] border-[#262934] text-zinc-500"
+                  : "bg-zinc-50 border-zinc-200 text-zinc-400"
               }`}
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
             >
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-            </svg>
+              Ctrl K
+            </kbd>
           </button>
 
-          {dropdownOpen && (
-            <div
-              className={`absolute right-0 mt-2 w-52 rounded-xl shadow-2xl z-50 border p-1.5 ${
+          {/* Theme Toggle */}
+          <button
+            onClick={toggleTheme}
+            title={isDark ? "Switch to light mode" : "Switch to dark mode"}
+            aria-label="Toggle theme"
+            className={`w-8 h-8 rounded-md border flex items-center justify-center transition cursor-pointer ${
+              isDark
+                ? "bg-[#111217] border-[#20222b] text-zinc-400 hover:text-zinc-100 hover:border-[#2e313d]"
+                : "bg-white border-zinc-200 text-zinc-500 hover:text-zinc-900 hover:border-zinc-300"
+            }`}
+          >
+            {isDark ? (
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <circle cx="12" cy="12" r="4" />
+                <path strokeLinecap="round" d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+              </svg>
+            ) : (
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" />
+              </svg>
+            )}
+          </button>
+
+          {/* Account Menu */}
+          <div className="relative" ref={menuRef}>
+            <button
+              onClick={() => setDropdownOpen(!dropdownOpen)}
+              className={`h-8 pl-1.5 pr-2 rounded-md border flex items-center gap-1.5 transition cursor-pointer ${
                 isDark
-                  ? "bg-[#0b1121] text-slate-100 border-slate-700/80"
-                  : "bg-white text-slate-900 border-slate-200"
+                  ? "bg-[#111217] border-[#20222b] hover:border-[#2e313d]"
+                  : "bg-white border-zinc-200 hover:border-zinc-300"
               }`}
             >
-              <div className={`px-3 py-1.5 text-[10px] uppercase tracking-wider font-semibold ${isDark ? "text-slate-500" : "text-slate-400"}`}>
-                Workspace
-              </div>
+              <img src={logo} alt="Account" className="w-5 h-5 rounded object-cover" />
+              <svg
+                className={`w-3.5 h-3.5 ${isDark ? "text-zinc-500" : "text-zinc-400"}`}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+              >
+                <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+              </svg>
+            </button>
 
-              <Link to="/settings" className={itemCls} onClick={() => setDropdownOpen(false)}>
-                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="12" cy="12" r="3" />
-                  <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 01-2.83 2.83l-.06-.06A1.65 1.65 0 0015 19.4a1.65 1.65 0 00-1 .6 1.65 1.65 0 00-.33 1.09V21a2 2 0 01-4 0v-.09a1.65 1.65 0 00-.33-1.09 1.65 1.65 0 00-1-.6 1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83-2.83l.06-.06A1.65 1.65 0 004.6 15a1.65 1.65 0 00-.6-1 1.65 1.65 0 00-1.09-.33H3a2 2 0 010-4h.09a1.65 1.65 0 001.09-.33 1.65 1.65 0 00.6-1 1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 012.83-2.83l.06.06A1.65 1.65 0 009 4.6a1.65 1.65 0 001-.6 1.65 1.65 0 00.33-1.09V3a2 2 0 014 0v.09a1.65 1.65 0 00.33 1.09 1.65 1.65 0 001 .6 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 2.83l-.06.06A1.65 1.65 0 0019.4 9c.36.27.8.43 1.26.43H21a2 2 0 010 4h-.09a1.65 1.65 0 00-1.09.33 1.65 1.65 0 00-.42 1.24z" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span>Settings &amp; API Keys</span>
-              </Link>
-
-              <Link to="/data-management" className={itemCls} onClick={() => setDropdownOpen(false)}>
-                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <ellipse cx="12" cy="5" rx="7" ry="3" />
-                  <path d="M5 9c0 1.66 3.13 3 7 3s7-1.34 7-3" />
-                  <path d="M5 13c0 1.66 3.13 3 7 3s7-1.34 7-3" />
-                  <path d="M5 9v10c0 1.66 3.13 3 7 3s7-1.34 7-3V9" />
-                </svg>
-                <span>Data Management</span>
-              </Link>
-
-              <Link to="/about" className={itemCls} onClick={() => setDropdownOpen(false)}>
-                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <circle cx="12" cy="12" r="10" />
-                  <line x1="12" y1="16" x2="12" y2="12" strokeLinecap="round" />
-                  <line x1="12" y1="8" x2="12.01" y2="8" strokeLinecap="round" />
-                </svg>
-                <span>About ShadowHorn</span>
-              </Link>
-
-              <div className={`border-t my-1.5 ${isDark ? "border-slate-800" : "border-slate-200"}`} />
-
-              <button
-                onClick={handleLogout}
-                className={`w-full text-left flex items-center gap-2.5 px-3.5 py-2 rounded-lg text-[13px] cursor-pointer text-red-400 transition ${
-                  isDark ? "hover:bg-red-500/15" : "hover:bg-red-50 text-red-600"
+            {dropdownOpen && (
+              <div
+                className={`absolute right-0 mt-1.5 w-48 rounded-lg border p-1 shadow-xl z-50 ${
+                  isDark
+                    ? "bg-[#111217] border-[#262934] text-zinc-200"
+                    : "bg-white border-zinc-200 text-zinc-900"
                 }`}
               >
-                <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4" />
-                  <polyline points="16 17 21 12 16 7" strokeLinecap="round" strokeLinejoin="round" />
-                  <line x1="21" y1="12" x2="9" y2="12" strokeLinecap="round" strokeLinejoin="round" />
-                </svg>
-                <span>Sign Out</span>
-              </button>
-            </div>
-          )}
+                <Link to="/settings" className={menuItemCls} onClick={() => setDropdownOpen(false)}>
+                  <span>Settings</span>
+                </Link>
+                <Link to="/data-management" className={menuItemCls} onClick={() => setDropdownOpen(false)}>
+                  <span>Storage &amp; Data</span>
+                </Link>
+                <Link to="/about" className={menuItemCls} onClick={() => setDropdownOpen(false)}>
+                  <span>About</span>
+                </Link>
+                <div className={`border-t my-1 ${isDark ? "border-[#20222b]" : "border-zinc-200"}`} />
+                <button
+                  onClick={handleLogout}
+                  className={`w-full text-left px-3 py-1.5 rounded-md text-[13px] cursor-pointer transition ${
+                    isDark ? "text-red-400 hover:bg-red-500/10" : "text-red-600 hover:bg-red-50"
+                  }`}
+                >
+                  Sign out
+                </button>
+              </div>
+            )}
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
+
+      {/* Centered Command Palette Modal */}
+      {paletteOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-start justify-center pt-[14vh] px-4 bg-black/60"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setPaletteOpen(false);
+          }}
+        >
+          <div
+            className={`w-full max-w-lg rounded-xl border shadow-2xl overflow-hidden ${
+              isDark
+                ? "bg-[#111217] border-[#262934] text-zinc-100"
+                : "bg-white border-zinc-200 text-zinc-900"
+            }`}
+          >
+            <form
+              onSubmit={handlePaletteSubmit}
+              className={`flex items-center px-3.5 border-b ${
+                isDark ? "border-[#20222b]" : "border-zinc-200"
+              }`}
+            >
+              <svg className="w-4 h-4 text-zinc-500 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="11" cy="11" r="7" />
+                <path strokeLinecap="round" d="M21 21l-4.35-4.35" />
+              </svg>
+              <input
+                ref={paletteInputRef}
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Type a username, email, domain, IP, CVE, or page..."
+                className={`w-full bg-transparent px-3 py-3 text-sm focus:outline-none ${
+                  isDark ? "text-zinc-100 placeholder-zinc-500" : "text-zinc-900 placeholder-zinc-400"
+                }`}
+              />
+              <kbd
+                className={`px-1.5 py-0.5 rounded font-mono text-[10px] border shrink-0 ${
+                  isDark
+                    ? "bg-[#16181f] border-[#262934] text-zinc-500"
+                    : "bg-zinc-50 border-zinc-200 text-zinc-400"
+                }`}
+              >
+                ESC
+              </kbd>
+            </form>
+
+            <div className="max-h-80 overflow-y-auto p-1.5 space-y-1">
+              {detected && (
+                <div className="pb-1.5 mb-1 border-b border-zinc-800/60">
+                  <div className="px-2.5 py-1 text-[11px] font-medium text-zinc-500">
+                    Run Lookup
+                  </div>
+                  <button
+                    onClick={() => go(detected.route)}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-md text-left text-[13px] cursor-pointer transition ${
+                      isDark ? "bg-white/[0.06] hover:bg-white/[0.1]" : "bg-zinc-100 hover:bg-zinc-200/70"
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-medium border ${
+                          isDark
+                            ? "bg-[#16181f] border-[#2e313d] text-zinc-300"
+                            : "bg-white border-zinc-300 text-zinc-700"
+                        }`}
+                      >
+                        {detected.kind}
+                      </span>
+                      <span className="font-mono truncate">{query.trim()}</span>
+                    </div>
+                    <span className="text-[11px] text-zinc-400 shrink-0 ml-2">
+                      {detected.description}
+                    </span>
+                  </button>
+                  {detected.altRoute && (
+                    <button
+                      onClick={() => go(detected.altRoute)}
+                      className={`w-full flex items-center justify-between px-2.5 py-1.5 mt-0.5 rounded-md text-left text-[12px] cursor-pointer transition ${
+                        isDark ? "hover:bg-white/[0.05] text-zinc-300" : "hover:bg-zinc-100 text-zinc-700"
+                      }`}
+                    >
+                      <span className="font-mono truncate">{query.trim()}</span>
+                      <span className="text-[11px] text-zinc-500">Infrastructure Recon</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="px-2.5 py-1 text-[11px] font-medium text-zinc-500">
+                Navigation
+              </div>
+              {matchingPages.map((p) => (
+                <button
+                  key={p.path}
+                  onClick={() => go(p.path)}
+                  className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-left text-[13px] cursor-pointer transition ${
+                    isDark ? "hover:bg-white/[0.05] text-zinc-200" : "hover:bg-zinc-100 text-zinc-800"
+                  }`}
+                >
+                  <span>{p.label}</span>
+                  <span className="text-[11px] text-zinc-500">{p.hint}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 };
 
