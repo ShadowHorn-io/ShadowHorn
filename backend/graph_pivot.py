@@ -236,10 +236,27 @@ def build_domain_pivot_graph(source_node_id: str, report: dict[str, Any]) -> dic
         g.add_node(rid, registrar, "connection", description="RDAP Registrar", brandColor="#14b8a6")
         g.add_edge(source_node_id, rid, "registered via")
 
+    for asn_item in (report.get("asn") or [])[:3]:
+        asn_label = " · ".join(p for p in [asn_item.get("asn"), asn_item.get("org")] if p)
+        if asn_label:
+            aid = _node_id("asn", asn_label)
+            desc = " · ".join(p for p in [asn_item.get("prefix"), asn_item.get("country")] if p)
+            g.add_node(aid, asn_label, "connection", description=desc or "ASN / BGP Owner", brandColor="#10b981")
+            g.add_edge(source_node_id, aid, "hosted on ASN")
+
+    for lh in (report.get("live_hosts") or [])[:8]:
+        host = lh.get("host")
+        if host and host != report.get("target"):
+            lid = _node_id("domain", host)
+            techs = ", ".join((lh.get("technologies") or [])[:4])
+            desc = f"HTTP {lh.get('status_code', '')} {lh.get('title') or ''} {f'[{techs}]' if techs else ''}".strip()
+            g.add_node(lid, host, "threat_intel", ioc_type="domain", fullIoc=host, url=lh.get("url"), description=desc, brandColor="#8b5cf6")
+            g.add_edge(source_node_id, lid, f"live web ({lh.get('status_code', 'HTTP')})")
+
     return {
         "nodes": g.nodes,
         "edges": g.edges,
-        "summary": f"{len(summary.get('resolved_ips') or [])} IPs, {len(summary.get('open_ports') or [])} ports, {len(summary.get('cves') or [])} CVEs, {summary.get('subdomains_count', 0)} subdomains (+{len(g.nodes)} nodes)",
+        "summary": f"{len(summary.get('resolved_ips') or [])} IPs, {len(summary.get('open_ports') or [])} ports, {len(summary.get('cves') or [])} CVEs, {summary.get('live_hosts_count', 0)} live web, {summary.get('subdomains_count', 0)} subdomains (+{len(g.nodes)} nodes)",
     }
 
 

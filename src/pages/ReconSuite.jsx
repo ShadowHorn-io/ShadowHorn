@@ -1100,7 +1100,7 @@ const ReconSuite = () => {
                 </div>
               </div>
 
-              {domainLoading && <InlineProgress label={`Enumerating DNS, crt.sh, RDAP, InternetDB, TLS & headers for ${domainInput}...`} isDark={isDark} />}
+              {domainLoading && <InlineProgress label={`Running DNS, multi-source subdomains, live HTTP tech probing, ASN/BGP, InternetDB, TLS & Wayback for ${domainInput}...`} isDark={isDark} />}
 
               {domainError && (
                 <div className="p-3.5 rounded-lg border border-red-500/30 bg-red-500/10 text-red-400 text-[13px]">
@@ -1118,10 +1118,29 @@ const ReconSuite = () => {
                         <span className={`px-2 py-0.5 rounded text-[11px] font-mono border ${borderCls} ${mutedCls}`}>
                           DNSSEC: {domainResult.summary?.dnssec ? "Signed" : "Unsigned"}
                         </span>
+                        {domainResult.summary?.asn_number && (
+                          <span className={`px-2 py-0.5 rounded text-[11px] font-mono border ${borderCls} ${mutedCls}`}>
+                            {domainResult.summary.asn_number}{domainResult.summary.asn_org ? ` · ${domainResult.summary.asn_org}` : ""}
+                          </span>
+                        )}
                       </div>
                       <p className={`text-[12px] font-mono mt-1 ${mutedCls}`}>
                         IPs: {(domainResult.summary?.resolved_ips || []).slice(0, 4).join(", ") || "None"} &bull; {domainResult.elapsed_seconds}s
                       </p>
+                      {(domainResult.summary?.technologies || []).length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-2">
+                          {domainResult.summary.technologies.map((tech) => (
+                            <span
+                              key={tech}
+                              className={`px-1.5 py-0.5 rounded text-[11px] border ${
+                                isDark ? "bg-[#16181f] border-[#262934] text-zinc-300" : "bg-zinc-50 border-zinc-200 text-zinc-700"
+                              }`}
+                            >
+                              {tech}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
                       <button
@@ -1148,12 +1167,18 @@ const ReconSuite = () => {
                     </div>
                   </div>
 
-                  {/* Single-Row 5-Column Summary Bar */}
-                  <div className={`app-surface rounded-lg grid grid-cols-2 sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x ${divideCls}`}>
+                  {/* Single-Row 6-Column Summary Bar */}
+                  <div className={`app-surface rounded-lg grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 divide-y sm:divide-y-0 sm:divide-x ${divideCls}`}>
                     <div className="p-3.5">
                       <div className={`text-[11px] font-medium ${mutedCls}`}>HTTP Headers</div>
                       <div className={`text-xl font-semibold font-mono mt-1 ${GRADE_BADGE[domainResult.summary?.http_security_grade] || ""}`}>
                         {domainResult.summary?.http_security_grade || "—"}
+                      </div>
+                    </div>
+                    <div className="p-3.5">
+                      <div className={`text-[11px] font-medium ${mutedCls}`}>Live Web Assets</div>
+                      <div className="text-xl font-semibold tabular-nums mt-1 text-emerald-400">
+                        {domainResult.summary?.live_hosts_count ?? (domainResult.live_hosts?.length || 0)}
                       </div>
                     </div>
                     <div className="p-3.5">
@@ -1181,6 +1206,87 @@ const ReconSuite = () => {
                       </div>
                     </div>
                   </div>
+
+                  {/* Live Web Assets & Fingerprinted Tech Stack */}
+                  {(domainResult.live_hosts || []).length > 0 && (
+                    <div className="app-surface rounded-lg overflow-hidden">
+                      <div className={`px-4 py-2.5 border-b flex items-center justify-between ${borderCls}`}>
+                        <span className="font-semibold text-[13px]">
+                          Live Web Assets &amp; Technology Stack{" "}
+                          <span className={`font-mono font-normal ${mutedCls}`}>({domainResult.live_hosts.length})</span>
+                        </span>
+                        <span className={`text-[11px] font-mono ${mutedCls}`}>Active HTTP Probing</span>
+                      </div>
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-[12px]">
+                          <thead>
+                            <tr className={`border-b text-[11px] font-medium ${borderCls} ${mutedCls}`}>
+                              <th className="py-2 px-4">Host</th>
+                              <th className="py-2 px-3">Status</th>
+                              <th className="py-2 px-3">Title</th>
+                              <th className="py-2 px-3">Technologies</th>
+                              <th className="py-2 px-3">Server</th>
+                              <th className="py-2 px-4 text-right">Pivot</th>
+                            </tr>
+                          </thead>
+                          <tbody className={`divide-y ${divideCls}`}>
+                            {domainResult.live_hosts.map((lh) => (
+                              <tr key={lh.host} className={`transition ${rowHoverCls}`}>
+                                <td className="py-2 px-4 font-mono whitespace-nowrap">
+                                  <a href={lh.url} target="_blank" rel="noopener noreferrer" className="text-blue-400 hover:underline">
+                                    {lh.host}
+                                  </a>
+                                </td>
+                                <td className="py-2 px-3 font-mono whitespace-nowrap">
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[11px] border ${
+                                      lh.status_code >= 200 && lh.status_code < 300
+                                        ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/25"
+                                        : lh.status_code >= 300 && lh.status_code < 400
+                                        ? "bg-blue-500/10 text-blue-400 border-blue-500/25"
+                                        : "bg-amber-500/10 text-amber-400 border-amber-500/25"
+                                    }`}
+                                  >
+                                    {lh.status_code}
+                                  </span>
+                                </td>
+                                <td className={`py-2 px-3 max-w-[220px] truncate ${mutedCls}`}>{lh.title || "—"}</td>
+                                <td className="py-2 px-3">
+                                  <div className="flex flex-wrap gap-1">
+                                    {(lh.technologies || []).length > 0 ? (
+                                      lh.technologies.map((t) => (
+                                        <span
+                                          key={t}
+                                          className={`px-1.5 py-0.5 rounded text-[10px] border ${
+                                            isDark ? "bg-[#16181f] border-[#262934] text-zinc-300" : "bg-zinc-50 border-zinc-200 text-zinc-700"
+                                          }`}
+                                        >
+                                          {t}
+                                        </span>
+                                      ))
+                                    ) : (
+                                      <span className={mutedCls}>—</span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className={`py-2 px-3 font-mono whitespace-nowrap ${mutedCls}`}>{lh.server || "—"}</td>
+                                <td className="py-2 px-4 text-right whitespace-nowrap">
+                                  {!lh.is_root && (
+                                    <button
+                                      onClick={() => runDomainRecon(lh.host)}
+                                      className={`text-[11px] font-medium cursor-pointer ${mutedCls} hover:text-blue-400`}
+                                    >
+                                      Scan &rarr;
+                                    </button>
+                                  )}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
 
                   {/* 2-Column Technical Inspection Grid */}
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 text-[13px]">
@@ -1309,9 +1415,16 @@ const ReconSuite = () => {
                     {/* RDAP & CT Subdomains */}
                     <div className="app-surface rounded-lg flex flex-col">
                       <div className={`px-4 py-2.5 border-b flex items-center justify-between gap-2 ${borderCls}`}>
-                        <span className="font-semibold">
-                          CT Subdomains <span className={`font-mono font-normal ${mutedCls}`}>({filteredSubdomains.length})</span>
-                        </span>
+                        <div>
+                          <span className="font-semibold">
+                            Passive Subdomains <span className={`font-mono font-normal ${mutedCls}`}>({filteredSubdomains.length})</span>
+                          </span>
+                          {(domainResult.subdomains?.sources || []).length > 0 && (
+                            <span className={`ml-2 text-[10px] font-mono ${mutedCls}`}>
+                              {domainResult.subdomains.sources.join(" · ")}
+                            </span>
+                          )}
+                        </div>
                         <div className="flex items-center gap-2">
                           <input
                             type="text"
@@ -1354,6 +1467,93 @@ const ReconSuite = () => {
                           {domainResult.rdap.expires && <span>Expires: <span className="font-mono">{domainResult.rdap.expires.split("T")[0]}</span></span>}
                         </div>
                       )}
+                    </div>
+
+                    {/* ASN / BGP Network Ownership */}
+                    <div className="app-surface rounded-lg">
+                      <div className={`px-4 py-2.5 border-b flex items-center justify-between ${borderCls}`}>
+                        <span className="font-semibold">ASN / BGP Network Ownership</span>
+                        <span className={`text-[11px] font-mono ${mutedCls}`}>RIPEstat · ipwho.is</span>
+                      </div>
+                      {(domainResult.asn || []).length > 0 ? (
+                        <div className={`divide-y text-[12px] ${divideCls}`}>
+                          {domainResult.asn.map((a) => (
+                            <div key={a.ip} className="px-4 py-2.5 space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-mono font-semibold">{a.ip}</span>
+                                <span className="font-mono text-blue-400">{a.asn || "—"}</span>
+                              </div>
+                              <div className={`flex flex-wrap gap-x-4 gap-y-0.5 ${mutedCls}`}>
+                                {a.org && <span>Org: <strong className={isDark ? "text-zinc-200" : "text-zinc-800"}>{a.org}</strong></span>}
+                                {a.prefix && <span>Prefix: <span className="font-mono">{a.prefix}</span></span>}
+                                {a.country && <span>Geo: {[a.city, a.country].filter(Boolean).join(", ")}</span>}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className={`p-4 text-[12px] ${mutedCls}`}>No ASN / BGP records resolved.</div>
+                      )}
+                    </div>
+
+                    {/* Disclosures (robots.txt / security.txt) & Wayback Endpoints */}
+                    <div className="app-surface rounded-lg">
+                      <div className={`px-4 py-2.5 border-b flex items-center justify-between ${borderCls}`}>
+                        <span className="font-semibold">Disclosures &amp; Historical Endpoints</span>
+                        <span className={`text-[11px] font-mono ${mutedCls}`}>
+                          security.txt: {domainResult.disclosures?.has_security_txt ? "Present" : "Missing"}
+                        </span>
+                      </div>
+                      <div className="p-4 space-y-3 text-[12px] max-h-64 overflow-y-auto">
+                        {(domainResult.disclosures?.robots_disallow || []).length > 0 && (
+                          <div>
+                            <div className={`text-[11px] font-medium mb-1.5 ${mutedCls}`}>
+                              robots.txt Disallow Paths ({domainResult.disclosures.robots_disallow.length})
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {domainResult.disclosures.robots_disallow.slice(0, 18).map((path) => (
+                                <span
+                                  key={path}
+                                  className={`px-2 py-0.5 rounded font-mono text-[11px] border ${
+                                    isDark ? "bg-[#16181f] border-[#262934] text-zinc-300" : "bg-zinc-50 border-zinc-200 text-zinc-700"
+                                  }`}
+                                >
+                                  {path}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                        {((domainResult.wayback?.interesting || []).length > 0 || (domainResult.wayback?.sample || []).length > 0) ? (
+                          <div className={(domainResult.disclosures?.robots_disallow || []).length > 0 ? `pt-3 border-t ${borderCls}` : ""}>
+                            <div className={`text-[11px] font-medium mb-1.5 ${mutedCls}`}>
+                              Wayback Historical Endpoints ({domainResult.wayback.interesting?.length || 0} high-value / {domainResult.wayback.total_seen || 0} seen)
+                            </div>
+                            <div className="space-y-1">
+                              {(domainResult.wayback.interesting?.length ? domainResult.wayback.interesting : domainResult.wayback.sample)
+                                .slice(0, 14)
+                                .map((ep) => (
+                                  <div key={ep.url} className="flex items-center justify-between gap-2">
+                                    <a
+                                      href={ep.url}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="font-mono text-[11px] text-blue-400 hover:underline truncate"
+                                    >
+                                      {ep.url.replace(/^https?:\/\//, "")}
+                                    </a>
+                                    <span className={`font-mono text-[10px] shrink-0 ${mutedCls}`}>{ep.status}</span>
+                                  </div>
+                                ))}
+                            </div>
+                          </div>
+                        ) : (
+                          (domainResult.disclosures?.robots_disallow || []).length === 0 && (
+                            <p className={mutedCls}>No robots.txt disallowed paths or Wayback endpoints returned.</p>
+                          )
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>

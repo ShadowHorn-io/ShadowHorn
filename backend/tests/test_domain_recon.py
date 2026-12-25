@@ -74,6 +74,38 @@ class TestDomainRecon(unittest.TestCase):
         self.assertTrue(parsed_ip["found"])
         self.assertEqual(parsed_ip["name"], "APNIC-LABS")
 
+    def test_detect_tech_stack_and_title(self):
+        techs = dr.detect_tech_stack(
+            {
+                "Server": "cloudflare",
+                "CF-Ray": "89ab-KHI",
+                "X-Powered-By": "Next.js",
+                "Set-Cookie": "laravel_session=abc123; HttpOnly",
+            },
+            '<html><head><title>  Acme &amp; Co Portal </title></head><body><script id="__NEXT_DATA__">{}</script></body></html>',
+        )
+        self.assertIn("Cloudflare", techs)
+        self.assertIn("Next.js", techs)
+        self.assertIn("Laravel", techs)
+        self.assertEqual(dr.extract_html_title("<title>  Acme &amp; Co  </title>"), "Acme & Co")
+
+    def test_robots_hackertarget_and_wayback_parsers(self):
+        robots = "User-agent: *\nDisallow: /admin/\nDisallow: /\nDisallow: /internal/api # comment\nDisallow: /admin/\n"
+        self.assertEqual(dr.parse_robots_disallow(robots), ["/admin/", "/internal/api"])
+
+        ht = "api.example.com,1.2.3.4\nwww.example.com,1.2.3.5\nnotexample.com,9.9.9.9\n"
+        self.assertEqual(dr.parse_hackertarget_subdomains(ht, "example.com"), ["api.example.com", "www.example.com"])
+
+        wb = dr.classify_interesting_wayback_urls([
+            ["original", "statuscode", "mimetype"],
+            ["https://example.com/api/v1/users", "200", "application/json"],
+            ["https://example.com/about", "200", "text/html"],
+            ["https://example.com/admin/login", "200", "text/html"],
+        ])
+        self.assertEqual(wb["total_seen"], 3)
+        self.assertEqual(len(wb["interesting"]), 2)
+        self.assertEqual(len(wb["sample"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
