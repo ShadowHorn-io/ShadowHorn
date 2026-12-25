@@ -4,9 +4,24 @@ import Topbar from "../components/Topbar";
 import { ThemeContext } from "../contexts/ThemeContext";
 import { authFetch } from "../utils/auth";
 
+const OSINT_KEYS = [
+  { key: "github", label: "GitHub Token", hint: "Optional — raises GitHub API rate limit from 60 to 5,000 req/hr", url: "https://github.com/settings/tokens" },
+  { key: "openRouter", label: "OpenRouter API Key", hint: "Optional — cloud LLM correlation & report narratives", url: "https://openrouter.ai/" },
+  { key: "twitter", label: "Twitter / X API Key", hint: "Optional — legacy Twitter collector", url: "https://developer.x.com/" },
+  { key: "breachDirectory", label: "BreachDirectory API Key", hint: "Optional — paid RapidAPI breach lookup (XposedOrNot works keyless)", url: "https://rapidapi.com/rohan-patra/api/breachdirectory" },
+];
+
+const CTI_KEYS = [
+  { key: "virusTotal", label: "VirusTotal", hint: "Free tier: 500 lookups/day", url: "https://www.virustotal.com/gui/join-us" },
+  { key: "shodan", label: "Shodan", hint: "Optional — InternetDB works keyless for ports & CVEs", url: "https://account.shodan.io/register" },
+  { key: "abuseIPDB", label: "AbuseIPDB", hint: "Free tier: 1,000 checks/day", url: "https://www.abuseipdb.com/pricing" },
+  { key: "alienVaultOTX", label: "AlienVault OTX", hint: "Free tier: unlimited indicator lookups", url: "https://otx.alienvault.com/api" },
+];
+
 const Settings = () => {
   const { theme } = useContext(ThemeContext);
   const isDark = theme === "dark";
+
   const [apiKeys, setApiKeys] = useState({
     twitter: "",
     github: "",
@@ -18,25 +33,21 @@ const Settings = () => {
     alienVaultOTX: "",
   });
 
-  const [isLocked, setIsLocked] = useState(false);
-  const [message, setMessage] = useState(""); // For success/error messages
-  const [messageType, setMessageType] = useState("success"); // success or error
+  const [isLocked, setIsLocked] = useState(true);
+  const [message, setMessage] = useState("");
+  const [messageType, setMessageType] = useState("success");
 
-  // Load keys from backend on component mount
   useEffect(() => {
-    const fetchKeys = async () => {
-      try {
-        const res = await authFetch("/api/get-keys");
-        const data = await res.json();
-        setApiKeys(data);
+    authFetch("/api/get-keys")
+      .then((r) => r.json())
+      .then((data) => {
+        setApiKeys((prev) => ({ ...prev, ...data }));
         setIsLocked(true);
-      } catch (err) {
-        console.error(err);
+      })
+      .catch(() => {
         setMessage("Failed to load API keys.");
         setMessageType("error");
-      }
-    };
-    fetchKeys();
+      });
   }, []);
 
   const handleChange = (e) => {
@@ -45,211 +56,151 @@ const Settings = () => {
 
   const handleSave = async () => {
     try {
-      await authFetch("/api/save-keys", {
+      const res = await authFetch("/api/save-keys", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(apiKeys),
       });
+      if (!res.ok) throw new Error();
       setIsLocked(true);
-      setMessage("API keys saved successfully!");
+      setMessage("API keys saved.");
       setMessageType("success");
       setTimeout(() => setMessage(""), 3000);
-    } catch (err) {
-      console.error(err);
+    } catch {
       setMessage("Failed to save API keys.");
       setMessageType("error");
       setTimeout(() => setMessage(""), 3000);
     }
   };
 
-  const handleEdit = () => {
-    setIsLocked(false);
-    setMessage("");
-  };
-
-  const inputClass = (locked) =>
-    isDark
-      ? `w-full mt-1 px-3 py-2 bg-black/40 border border-gray-600 rounded-lg text-white
-     focus:outline-none focus:border-blue-400 transition ${locked ? "opacity-50 cursor-not-allowed" : ""}`
-      : `w-full mt-1 px-3 py-2 bg-white border border-gray-300 rounded-lg text-gray-900
-     focus:outline-none focus:border-blue-400 transition ${locked ? "opacity-50 cursor-not-allowed" : ""}`;
+  const borderCls = isDark ? "border-[#20222b]" : "border-zinc-200";
+  const mutedCls = isDark ? "text-zinc-400" : "text-zinc-500";
+  const inputCls = (locked) =>
+    `w-full h-9 px-3 rounded-md border font-mono text-[12px] focus:outline-none transition ${
+      isDark
+        ? "bg-[#16181f] border-[#262934] text-zinc-100 placeholder-zinc-500 focus:border-zinc-500"
+        : "bg-white border-zinc-300 text-zinc-900 placeholder-zinc-400 focus:border-zinc-500"
+    } ${locked ? "opacity-55 cursor-not-allowed" : ""}`;
+  const primaryBtnCls = isDark
+    ? "h-8 px-3.5 rounded-md bg-zinc-100 text-zinc-950 hover:bg-white text-[13px] font-medium cursor-pointer transition"
+    : "h-8 px-3.5 rounded-md bg-zinc-900 text-white hover:bg-zinc-800 text-[13px] font-medium cursor-pointer transition";
+  const secondaryBtnCls = isDark
+    ? "h-8 px-3.5 rounded-md border bg-[#111217] border-[#262934] text-zinc-200 hover:bg-[#1b1e27] text-[13px] font-medium cursor-pointer transition"
+    : "h-8 px-3.5 rounded-md border bg-white border-zinc-200 text-zinc-700 hover:bg-zinc-50 text-[13px] font-medium cursor-pointer transition";
 
   return (
-    <div
-      className={
-        isDark
-          ? "flex h-screen bg-gradient-to-b from-gray-900 via-gray-900 to-black text-white"
-          : "flex h-screen bg-gray-50 text-gray-900"
-      }
-    >
+    <div className="flex h-screen overflow-hidden app-shell">
       <Sidebar />
-      <div className="flex-1 flex flex-col p-6 overflow-auto">
+      <div className="flex-1 flex flex-col px-6 py-4 overflow-auto min-h-0">
         <Topbar />
 
-        {/* Page Title */}
-        <h1 className="text-3xl font-bold mb-6 bg-gradient-to-r from-blue-400 to-blue-600 bg-clip-text text-transparent">
-          System Settings
-        </h1>
-
-        <div
-          className={
-            isDark
-              ? "glass-card bg-white/5 border border-white/10 backdrop-blur-lg p-8 rounded-2xl shadow-xl max-w-3xl mb-8"
-              : "glass-card bg-white border border-gray-200 shadow-sm p-8 rounded-2xl max-w-3xl mb-8"
-          }
-        >
-          <h2
-            className={`text-xl font-semibold mb-6 ${isDark ? "text-gray-300" : "text-gray-800"}`}
-          >
-            API Key Configuration
-          </h2>
-
-          <p className={`text-xs mb-6 max-w-xl ${isDark ? "text-gray-400" : "text-gray-600"}`}>
-            All collectors use free API tiers where possible: Twitter, GitHub and OpenRouter can be used for free; only the BreachDirectory key requires a paid plan from the provider.
-          </p>
-
-          {/* OSINT API Keys */}
-          <h3 className={`text-sm font-semibold mb-3 uppercase tracking-wider ${isDark ? "text-gray-500" : "text-gray-400"}`}>
-            OSINT Collectors
-          </h3>
-          {["twitter", "github", "breachDirectory", "openRouter"].map((key) => (
-            <div className="mb-5" key={key}>
-              <label className={`text-sm ${isDark ? "text-gray-400" : "text-gray-600"}`}>{key} API Key</label>
-              <input
-                type="text"
-                name={key}
-                value={apiKeys[key]}
-                onChange={handleChange}
-                disabled={isLocked}
-                placeholder={`Enter ${key} API Key`}
-                className={inputClass(isLocked)}
-              />
+        <div className="max-w-4xl w-full mx-auto space-y-6 pb-10">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h1 className="text-xl font-semibold tracking-tight">Settings</h1>
+              <p className={`text-[13px] mt-0.5 ${mutedCls}`}>
+                Configure optional API keys. Recon Suite, Entity Graph, InternetDB, CISA KEV, FIRST EPSS, and NVD all work with zero keys.
+              </p>
             </div>
-          ))}
-
-          {/* External Links */}
-          <div className="mb-6 flex flex-col gap-1">
-            <a
-              href="https://rapidapi.com/rohan-patra/api/breachdirectory"
-              target="_blank"
-              rel="noopener noreferrer"
-              className={
-                isDark
-                  ? "text-blue-400 text-sm underline hover:text-blue-300 transition"
-                  : "text-blue-600 text-sm underline hover:text-blue-500 transition"
-              }
-            >
-              ➜ Visit BreachDirectory Website
-            </a>
-            <a
-              href="https://openrouter.ai/"
-              target="_blank"
-              rel="noopener noreferrer"
-              className={
-                isDark
-                  ? "text-blue-400 text-sm underline hover:text-blue-300 transition"
-                  : "text-blue-600 text-sm underline hover:text-blue-500 transition"
-              }
-            >
-              ➜ Visit OpenRouter Website
-            </a>
-            <a
-              href="https://youtu.be/Azkyhcxc1cE?si=uhW1wIuEiNxEW_c6"
-              target="_blank"
-              rel="noopener noreferrer"
-              className={
-                isDark
-                  ? "text-blue-400 text-sm underline hover:text-blue-300 transition"
-                  : "text-blue-600 text-sm underline hover:text-blue-500 transition"
-              }
-            >
-              ➜ OpenRouter API key walkthrough (YouTube)
-            </a>
-          </div>
-
-          {/* Threat Intelligence API Keys */}
-          <div className={`mt-6 pt-6 border-t ${isDark ? "border-white/10" : "border-gray-200"}`}>
-            <h3 className={`text-sm font-semibold mb-1 uppercase tracking-wider ${isDark ? "text-gray-500" : "text-gray-400"}`}>
-              Threat Intelligence
-            </h3>
-            <p className={`text-xs mb-4 ${isDark ? "text-gray-500" : "text-gray-400"}`}>
-              All TI sources offer free API tiers. ThreatFox, URLhaus, MalwareBazaar, and NVD require no key at all.
-            </p>
-            {[
-              { key: "virusTotal", label: "VirusTotal", placeholder: "Free: 500 lookups/day" },
-              { key: "shodan", label: "Shodan", placeholder: "Free: 100 queries/month" },
-              { key: "abuseIPDB", label: "AbuseIPDB", placeholder: "Free: 1000 checks/day" },
-              { key: "alienVaultOTX", label: "AlienVault OTX", placeholder: "Free: unlimited" },
-            ].map(({ key, label, placeholder }) => (
-              <div className="mb-5" key={key}>
-                <label className={`text-sm ${isDark ? "text-gray-400" : "text-gray-600"}`}>{label} API Key</label>
-                <input
-                  type="text"
-                  name={key}
-                  value={apiKeys[key]}
-                  onChange={handleChange}
-                  disabled={isLocked}
-                  placeholder={placeholder}
-                  className={inputClass(isLocked)}
-                />
-              </div>
-            ))}
-
-            <div className="flex flex-col gap-1 mb-2">
-              <a href="https://www.virustotal.com/gui/join-us" target="_blank" rel="noopener noreferrer"
-                className={isDark ? "text-blue-400 text-sm underline hover:text-blue-300 transition" : "text-blue-600 text-sm underline hover:text-blue-500 transition"}>
-                ➜ Get VirusTotal API Key (free)
-              </a>
-              <a href="https://account.shodan.io/register" target="_blank" rel="noopener noreferrer"
-                className={isDark ? "text-blue-400 text-sm underline hover:text-blue-300 transition" : "text-blue-600 text-sm underline hover:text-blue-500 transition"}>
-                ➜ Get Shodan API Key (free)
-              </a>
-              <a href="https://www.abuseipdb.com/pricing" target="_blank" rel="noopener noreferrer"
-                className={isDark ? "text-blue-400 text-sm underline hover:text-blue-300 transition" : "text-blue-600 text-sm underline hover:text-blue-500 transition"}>
-                ➜ Get AbuseIPDB API Key (free)
-              </a>
-              <a href="https://otx.alienvault.com/api" target="_blank" rel="noopener noreferrer"
-                className={isDark ? "text-blue-400 text-sm underline hover:text-blue-300 transition" : "text-blue-600 text-sm underline hover:text-blue-500 transition"}>
-                ➜ Get AlienVault OTX API Key (free)
-              </a>
+            <div className="flex items-center gap-2">
+              {!isLocked ? (
+                <>
+                  <button onClick={() => setIsLocked(true)} className={secondaryBtnCls}>
+                    Cancel
+                  </button>
+                  <button onClick={handleSave} className={primaryBtnCls}>
+                    Save Changes
+                  </button>
+                </>
+              ) : (
+                <button onClick={() => { setIsLocked(false); setMessage(""); }} className={primaryBtnCls}>
+                  Edit Keys
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Buttons */}
-          <div className="flex gap-4">
-            {!isLocked ? (
-              <button
-                onClick={handleSave}
-                className="bg-blue-600/80 hover:bg-blue-500 text-white px-5 py-2 rounded-lg font-semibold transition shadow-lg"
-              >
-                Save Keys
-              </button>
-            ) : (
-              <button
-                onClick={handleEdit}
-                className="bg-yellow-600/80 hover:bg-yellow-500 text-white px-5 py-2 rounded-lg font-semibold transition shadow-lg"
-              >
-                Edit Keys
-              </button>
-            )}
-          </div>
-
-          {/* Message */}
           {message && (
-            <p
-              className={`mt-4 font-medium ${
-                messageType === "success" ? "text-green-400" : "text-red-400"
+            <div
+              className={`px-3.5 py-2.5 rounded-md border text-[13px] ${
+                messageType === "success"
+                  ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-400"
+                  : "bg-red-500/10 border-red-500/25 text-red-400"
               }`}
             >
               {message}
-            </p>
+            </div>
           )}
-        </div>
 
-        {/* Footer */}
-        <p className="text-gray-600 text-xs mt-8 text-center font-mono">
-          © ShadowHorn — Secure Intelligence Platform 2026
-        </p>
+          {/* OSINT Connectors */}
+          <div className="app-surface rounded-lg overflow-hidden">
+            <div className={`px-4 py-3 border-b ${borderCls}`}>
+              <h2 className="text-[14px] font-semibold">OSINT &amp; Correlation Connectors</h2>
+            </div>
+            <div className={`divide-y ${isDark ? "divide-[#20222b]" : "divide-zinc-200"}`}>
+              {OSINT_KEYS.map(({ key, label, hint, url }) => (
+                <div key={key} className="p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+                  <div className="md:col-span-5">
+                    <div className="flex items-center gap-2">
+                      <label className="text-[13px] font-medium">{label}</label>
+                      <a href={url} target="_blank" rel="noopener noreferrer" className="text-[11px] text-blue-400 hover:underline">
+                        Get key &nearr;
+                      </a>
+                    </div>
+                    <p className={`text-[12px] mt-0.5 ${mutedCls}`}>{hint}</p>
+                  </div>
+                  <div className="md:col-span-7">
+                    <input
+                      type="text"
+                      name={key}
+                      value={apiKeys[key] || ""}
+                      onChange={handleChange}
+                      disabled={isLocked}
+                      placeholder="Not configured"
+                      className={inputCls(isLocked)}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Threat Intelligence Connectors */}
+          <div className="app-surface rounded-lg overflow-hidden">
+            <div className={`px-4 py-3 border-b ${borderCls}`}>
+              <h2 className="text-[14px] font-semibold">Threat Intelligence Feeds</h2>
+              <p className={`text-[12px] mt-0.5 ${mutedCls}`}>
+                ThreatFox, URLhaus, MalwareBazaar, NVD, CISA KEV, FIRST EPSS, and Shodan InternetDB require no key.
+              </p>
+            </div>
+            <div className={`divide-y ${isDark ? "divide-[#20222b]" : "divide-zinc-200"}`}>
+              {CTI_KEYS.map(({ key, label, hint, url }) => (
+                <div key={key} className="p-4 grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+                  <div className="md:col-span-5">
+                    <div className="flex items-center gap-2">
+                      <label className="text-[13px] font-medium">{label}</label>
+                      <a href={url} target="_blank" rel="noopener noreferrer" className="text-[11px] text-blue-400 hover:underline">
+                        Get key &nearr;
+                      </a>
+                    </div>
+                    <p className={`text-[12px] mt-0.5 ${mutedCls}`}>{hint}</p>
+                  </div>
+                  <div className="md:col-span-7">
+                    <input
+                      type="text"
+                      name={key}
+                      value={apiKeys[key] || ""}
+                      onChange={handleChange}
+                      disabled={isLocked}
+                      placeholder="Not configured"
+                      className={inputCls(isLocked)}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
       </div>
     </div>
   );

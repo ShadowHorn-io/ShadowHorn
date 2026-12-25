@@ -250,31 +250,28 @@ const DataCollection = () => {
   const navigate = useNavigate();
 
   return (
-    <div
-      className={`flex h-screen overflow-hidden font-inter ${
-        isDark
-          ? "bg-gradient-to-b from-gray-900 via-black to-gray-950 text-white"
-          : "bg-gray-50 text-gray-900"
-      }`}
-    >
+    <div className="flex h-screen overflow-hidden app-shell">
       <Sidebar />
-      <div className="flex-1 flex flex-col p-6 overflow-auto relative">
+      <div className="flex-1 flex flex-col px-6 py-4 overflow-auto relative min-h-0">
         <Topbar />
 
-        {/* Tabs */}
-        <div className="flex gap-4 mb-6">
+        <div className="mb-5">
+          <h1 className="text-xl font-semibold tracking-tight">Collection</h1>
+          <p className={`text-[13px] mt-0.5 ${isDark ? "text-zinc-400" : "text-zinc-500"}`}>
+            Batch-collect multi-platform profile data into MongoDB for AI correlation and reporting.
+          </p>
+        </div>
+
+        {/* Clean Underline Tabs */}
+        <div className={`flex gap-6 mb-5 border-b ${isDark ? "border-[#20222b]" : "border-zinc-200"}`}>
           {["complete", "selective"].map(t => (
             <button
               key={t}
               onClick={() => setTab(t)}
-              className={`py-2 px-6 rounded-t-lg font-semibold transition ${
+              className={`pb-2.5 text-[13px] font-medium border-b-2 transition cursor-pointer -mb-px ${
                 tab === t
-                  ? isDark
-                    ? "bg-gray-800 text-white"
-                    : "bg-white text-gray-900 shadow-sm border-b border-gray-100"
-                  : isDark
-                  ? "bg-gray-700 text-gray-300 hover:bg-gray-600"
-                  : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                  ? isDark ? "border-zinc-100 text-zinc-100" : "border-zinc-900 text-zinc-900"
+                  : isDark ? "border-transparent text-zinc-400 hover:text-zinc-200" : "border-transparent text-zinc-500 hover:text-zinc-800"
               }`}
             >
               {t === "complete" ? "Complete Profiling" : "Selective Profiling"}

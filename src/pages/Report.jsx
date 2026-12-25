@@ -118,6 +118,37 @@ const Report = () => {
   const [error, setError] = useState("");
   const [tiFindings, setTiFindings] = useState(null);
 
+  // Saved Graph Cases state
+  const [savedCases, setSavedCases] = useState([]);
+
+  useEffect(() => {
+    authFetch("/api/cases?limit=30")
+      .then((r) => r.json())
+      .then((d) => setSavedCases(d.cases || []))
+      .catch(() => {});
+  }, []);
+
+  const openSavedCaseReport = async (caseId, format = "html") => {
+    try {
+      const res = await authFetch(`/api/cases/${encodeURIComponent(caseId)}/report?format=${format}`);
+      if (!res.ok) return;
+      const text = await res.text();
+      const blob = new Blob([text], { type: format === "html" ? "text/html;charset=utf-8" : "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      if (format === "html") {
+        window.open(url, "_blank", "noopener,noreferrer");
+      } else {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `shadowhorn_${caseId}.md`;
+        a.click();
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch {
+      // ignore
+    }
+  };
+
   // CTI state
   const [ctiSubMode, setCtiSubMode] = useState("investigation"); // "investigation" or "ioc"
   const [investigations, setInvestigations] = useState([]);
@@ -318,39 +349,57 @@ const Report = () => {
   const correlationSection = findSection("correlation summary");
 
   return (
-    <div className={`flex h-screen overflow-hidden ${isDark ? "bg-gradient-to-b from-gray-950 via-gray-900 to-black" : "bg-gray-50"}`}>
+    <div className="flex h-screen overflow-hidden app-shell">
       <Sidebar />
       <div className="flex-1 flex flex-col overflow-hidden">
-        <div className="p-6 pb-0"><Topbar /></div>
+        <div className="px-6 pt-4"><Topbar /></div>
 
-        <div className="flex-1 flex overflow-hidden p-6 pt-4 gap-6">
+        <div className="flex-1 flex overflow-hidden px-6 pb-6 gap-5">
 
           {/* ===== LEFT PANEL ===== */}
-          <div className="w-80 flex-shrink-0 flex flex-col gap-4">
-            {/* Report Mode Toggle */}
-            <div className={`rounded-2xl p-4 border ${isDark ? "bg-gradient-to-br from-gray-900 to-black border-white/10" : "bg-white border-gray-200 shadow-sm"}`}>
-              <div className="flex items-center gap-3 mb-3">
-                <div className={`w-10 h-10 rounded-lg flex items-center justify-center border ${reportMode === "osint" ? "text-cyan-400 bg-cyan-500/10 border-cyan-500/20" : "text-red-400 bg-red-500/10 border-red-500/20"}`}>
-                  {reportMode === "osint" ? (
-                    <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-                  ) : (
-                    <img src={cyberSecurityIcon} alt="" className="w-6 h-6" />
-                  )}
-                </div>
-                <div>
-                  <h2 className={`text-lg font-bold ${isDark ? "text-white" : "text-gray-900"}`}>
-                    {reportMode === "osint" ? "OSINT Reports" : "CTI Reports"}
-                  </h2>
-                  <p className="text-[10px] uppercase tracking-wider text-gray-500 font-semibold">ShadowHorn Engine</p>
-                </div>
+          <div className="w-80 flex-shrink-0 flex flex-col gap-4 overflow-y-auto pr-1">
+            {/* Saved Investigation Case Reports */}
+            <div className="app-surface rounded-lg p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <h2 className="text-[13px] font-semibold">Saved Case Reports</h2>
+                <span className="text-[11px] font-mono text-zinc-500">{savedCases.length}</span>
               </div>
-              <div className={`inline-flex w-full rounded-xl p-0.5 ${isDark ? "bg-gray-800/80 ring-1 ring-white/5" : "bg-gray-200"}`}>
-                <button onClick={() => { setReportMode("osint"); setCtiReport(null); }} className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition-all ${reportMode === "osint" ? "bg-gradient-to-r from-cyan-600 to-blue-600 text-white shadow-lg" : isDark ? "text-gray-400 hover:text-white" : "text-gray-600"}`}>
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+              {savedCases.length > 0 ? (
+                <div className="space-y-1.5 max-h-44 overflow-y-auto">
+                  {savedCases.slice(0, 8).map((c) => (
+                    <div key={c.id} className={`p-2 rounded-md border flex items-center justify-between gap-2 text-[12px] ${isDark ? "border-[#20222b] bg-[#0d0e12]" : "border-zinc-200 bg-zinc-50"}`}>
+                      <span className="truncate font-medium">{c.title}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button onClick={() => openSavedCaseReport(c.id, "html")} className="text-[11px] text-blue-400 hover:underline cursor-pointer">
+                          PDF
+                        </button>
+                        <button onClick={() => openSavedCaseReport(c.id, "markdown")} className="text-[11px] text-zinc-400 hover:underline cursor-pointer">
+                          .md
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[12px] text-zinc-500">
+                  Save any graph in <button onClick={() => navigate("/node-visualization")} className="underline cursor-pointer">Entity Graph</button> to export PDF/HTML case reports here.
+                </p>
+              )}
+            </div>
+
+            {/* Report Mode Toggle */}
+            <div className="app-surface rounded-lg p-4">
+              <div className="mb-3">
+                <h2 className="text-[14px] font-semibold">
+                  {reportMode === "osint" ? "OSINT Reports" : "CTI Reports"}
+                </h2>
+                <p className="text-[11px] text-zinc-500">Generate PDF &amp; JSON intelligence reports</p>
+              </div>
+              <div className={`inline-flex w-full rounded-md p-0.5 border ${isDark ? "bg-[#0d0e12] border-[#20222b]" : "bg-zinc-100 border-zinc-200"}`}>
+                <button onClick={() => { setReportMode("osint"); setCtiReport(null); }} className={`flex-1 px-3 py-1.5 rounded text-[12px] font-medium cursor-pointer transition ${reportMode === "osint" ? (isDark ? "bg-zinc-100 text-zinc-950" : "bg-zinc-900 text-white") : "text-zinc-400 hover:text-zinc-200"}`}>
                   OSINT
                 </button>
-                <button onClick={() => { setReportMode("cti"); setReport(null); }} className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition-all ${reportMode === "cti" ? "bg-gradient-to-r from-red-600 to-red-500 text-white shadow-lg" : isDark ? "text-gray-400 hover:text-white" : "text-gray-600"}`}>
-                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" /></svg>
+                <button onClick={() => { setReportMode("cti"); setReport(null); }} className={`flex-1 px-3 py-1.5 rounded text-[12px] font-medium cursor-pointer transition ${reportMode === "cti" ? (isDark ? "bg-zinc-100 text-zinc-950" : "bg-zinc-900 text-white") : "text-zinc-400 hover:text-zinc-200"}`}>
                   CTI
                 </button>
               </div>
@@ -478,7 +527,7 @@ const Report = () => {
           </div>
 
           {/* ===== RIGHT PANEL — REPORT DISPLAY ===== */}
-          <div className={`flex-1 flex flex-col min-w-0 overflow-hidden rounded-2xl border ${isDark ? "bg-gradient-to-b from-gray-900/90 via-gray-950/95 to-black border-white/10" : "bg-white border-gray-200 shadow-sm"}`}>
+          <div className="flex-1 flex flex-col min-w-0 overflow-hidden app-surface rounded-lg">
 
             {/* CTI Report Display */}
             {reportMode === "cti" && !ctiReport && (

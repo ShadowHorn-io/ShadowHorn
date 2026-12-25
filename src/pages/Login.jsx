@@ -27,22 +27,18 @@ const Login = ({ onLogin }) => {
     e.preventDefault();
     setError("");
     setLoading(true);
-
     try {
       const res = await fetch(`${API_BASE}/api/auth/login`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ username, password }),
       });
-
       const data = await res.json();
-
       if (!res.ok) {
-        setError(data.error || "Login failed");
+        setError(data.error || "Invalid credentials");
         setLoading(false);
         return;
       }
-
       if (data.must_change_password) {
         setToken(data.token);
         setCurrentPassword(password);
@@ -50,12 +46,11 @@ const Login = ({ onLogin }) => {
         setLoading(false);
         return;
       }
-
       setAuth(data.token, data.username);
       onLogin();
       navigate("/dashboard");
-    } catch (err) {
-      setError("Unable to connect to server");
+    } catch {
+      setError("Unable to reach backend server");
       setLoading(false);
     }
   };
@@ -63,19 +58,15 @@ const Login = ({ onLogin }) => {
   const handleChangePassword = async (e) => {
     e.preventDefault();
     setError("");
-
     if (newPassword.length < 8) {
       setError("Password must be at least 8 characters");
       return;
     }
-
     if (newPassword !== confirmPassword) {
       setError("Passwords do not match");
       return;
     }
-
     setLoading(true);
-
     try {
       const res = await fetch(`${API_BASE}/api/auth/change-password`, {
         method: "POST",
@@ -88,60 +79,51 @@ const Login = ({ onLogin }) => {
           new_password: newPassword,
         }),
       });
-
       const data = await res.json();
-
       if (!res.ok) {
-        setError(data.error || "Password change failed");
+        setError(data.error || "Password update failed");
         setLoading(false);
         return;
       }
-
       setAuth(data.token, username);
       onLogin();
       navigate("/dashboard");
-    } catch (err) {
-      setError("Unable to connect to server");
+    } catch {
+      setError("Unable to reach backend server");
       setLoading(false);
     }
   };
 
-  const containerClass = isDark
-    ? "flex items-center justify-center min-h-screen bg-gradient-to-b from-gray-900 via-black to-gray-950 text-white relative"
-    : "flex items-center justify-center min-h-screen bg-gradient-to-b from-slate-100 via-white to-slate-50 text-gray-900 relative";
-
-  const cardClass = isDark
-    ? "relative glass-card bg-white/5 backdrop-blur-xl border border-white/10 rounded-2xl p-10 shadow-2xl z-10"
-    : "relative bg-white border border-gray-200 rounded-2xl p-10 shadow-xl z-10";
-
-  const inputClass = isDark
-    ? "w-full mt-1 px-3 py-2.5 bg-black/40 border border-gray-600 rounded-lg text-white placeholder-gray-500 focus:outline-none focus:border-blue-400 transition"
-    : "w-full mt-1 px-3 py-2.5 bg-gray-50 border border-gray-300 rounded-lg text-gray-900 placeholder-gray-400 focus:outline-none focus:border-blue-500 transition";
-
-  const labelClass = isDark ? "text-gray-300 text-sm font-medium" : "text-gray-600 text-sm font-medium";
+  const mutedCls = isDark ? "text-zinc-400" : "text-zinc-500";
+  const labelCls = `block text-[12px] font-medium mb-1.5 ${isDark ? "text-zinc-300" : "text-zinc-700"}`;
+  const inputCls = isDark
+    ? "w-full h-9 px-3 rounded-md border bg-[#16181f] border-[#262934] text-zinc-100 placeholder-zinc-500 text-[13px] focus:outline-none focus:border-zinc-500"
+    : "w-full h-9 px-3 rounded-md border bg-white border-zinc-300 text-zinc-900 placeholder-zinc-400 text-[13px] focus:outline-none focus:border-zinc-500";
+  const primaryBtnCls = isDark
+    ? "w-full h-9 rounded-md bg-zinc-100 text-zinc-950 hover:bg-white text-[13px] font-medium transition cursor-pointer disabled:opacity-40"
+    : "w-full h-9 rounded-md bg-zinc-900 text-white hover:bg-zinc-800 text-[13px] font-medium transition cursor-pointer disabled:opacity-40";
 
   if (mustChangePassword) {
     return (
-      <div className={containerClass}>
-        {isDark && <div className="absolute w-[600px] h-[600px] bg-amber-600/10 rounded-full blur-[180px]"></div>}
-
-        <div className={`${cardClass} w-[420px] max-w-[90vw]`}>
-          <div className="flex flex-col items-center mb-8">
-            <img src={logo} alt="ShadowHorn" className="w-28 h-auto object-contain mb-4" />
-            <h1 className={`text-xl font-bold ${isDark ? "text-amber-300" : "text-amber-600"}`}>
-              Password Change Required
-            </h1>
-            <p className={`text-sm mt-2 text-center ${isDark ? "text-gray-400" : "text-gray-500"}`}>
-              You must set a new password before continuing.
+      <div className="min-h-screen app-shell flex items-center justify-center p-4">
+        <div className="app-surface rounded-lg p-7 w-full max-w-[380px] space-y-5">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 mb-3">
+              <img src={logo} alt="ShadowHorn" className="w-6 h-6 rounded-md object-cover" />
+              <span className="font-semibold text-[14px]">ShadowHorn</span>
+            </div>
+            <h1 className="text-lg font-semibold tracking-tight">Update password</h1>
+            <p className={`text-[13px] ${mutedCls}`}>
+              Set a new password (minimum 8 characters) before accessing the workspace.
             </p>
           </div>
 
-          <form onSubmit={handleChangePassword} className="space-y-5">
+          <form onSubmit={handleChangePassword} className="space-y-4">
             <div>
-              <label className={labelClass}>New Password</label>
+              <label className={labelCls}>New password</label>
               <input
                 type="password"
-                className={inputClass}
+                className={inputCls}
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="Minimum 8 characters"
@@ -150,26 +132,20 @@ const Login = ({ onLogin }) => {
             </div>
 
             <div>
-              <label className={labelClass}>Confirm New Password</label>
+              <label className={labelCls}>Confirm new password</label>
               <input
                 type="password"
-                className={inputClass}
+                className={inputCls}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                placeholder="Re-enter new password"
+                placeholder="Re-enter password"
               />
             </div>
 
-            {error && (
-              <p className="text-red-400 text-sm font-semibold text-center">{error}</p>
-            )}
+            {error && <p className="text-[12px] text-red-400">{error}</p>}
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full bg-amber-600 hover:bg-amber-500 text-white py-2.5 rounded-lg font-semibold transition shadow-lg disabled:opacity-50"
-            >
-              {loading ? "Updating..." : "Set New Password"}
+            <button type="submit" disabled={loading} className={primaryBtnCls}>
+              {loading ? "Updating..." : "Save password"}
             </button>
           </form>
         </div>
@@ -178,83 +154,74 @@ const Login = ({ onLogin }) => {
   }
 
   return (
-    <div className={containerClass}>
-      {isDark && <div className="absolute w-[600px] h-[600px] bg-blue-600/20 rounded-full blur-[180px]"></div>}
-
-      <div className={`${cardClass} w-[400px] max-w-[90vw]`}>
-        {/* Logo */}
-        <div className="flex flex-col items-center mb-6">
-          <img
-            src={logo}
-            alt="ShadowHorn"
-            className="w-32 h-auto object-contain"
-          />
-          <h1 className="mt-3 text-3xl font-bold bg-gradient-to-r from-blue-400 to-purple-500 bg-clip-text text-transparent">
-            ShadowHorn
-          </h1>
-          <p className={`text-xs mt-1 tracking-wider ${isDark ? "text-gray-400" : "text-gray-500"}`}>
-            Secure Intelligence Framework
-          </p>
-        </div>
-
-        {/* First-time login hint */}
-        <div className={`w-full text-xs p-4 rounded-xl mb-6 ${
-          isDark
-            ? "bg-gradient-to-r from-slate-800/80 to-slate-900/80 border border-slate-700/50 text-gray-300"
-            : "bg-gradient-to-r from-blue-50 to-indigo-50 border border-blue-200/60 text-gray-700"
-        }`}>
-          <p className={`text-[10px] uppercase tracking-widest mb-1.5 font-semibold ${isDark ? "text-gray-400" : "text-gray-500"}`}>
-            First-Time Login
-          </p>
-          <p className="leading-relaxed">
-            Username: <span className="font-mono font-semibold">shadowhorn</span>. Using the CLI? Run{" "}
-            <code className={`px-1.5 py-0.5 rounded font-mono ${isDark ? "bg-black/40 text-blue-300" : "bg-white text-blue-700"}`}>
-              shadowhorn creds --reveal
-            </code>{" "}
-            for your generated password.
-          </p>
-        </div>
-
-        {/* Form */}
-        <form onSubmit={handleLogin} className="space-y-5" autoComplete="off">
+    <div className="min-h-screen app-shell flex items-center justify-center p-4">
+      <div className="w-full max-w-[380px] space-y-4">
+        <div className="app-surface rounded-lg p-7 space-y-5">
           <div>
-            <label className={labelClass}>Username</label>
-            <input
-              type="text"
-              className={inputClass}
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="Enter username"
-              autoFocus
-            />
+            <div className="flex items-center gap-2.5 mb-4">
+              <img src={logo} alt="ShadowHorn" className="w-7 h-7 rounded-md object-cover" />
+              <span className="font-semibold text-[15px] tracking-tight">ShadowHorn</span>
+            </div>
+            <h1 className="text-lg font-semibold tracking-tight">Sign in to workspace</h1>
+            <p className={`text-[13px] mt-0.5 ${mutedCls}`}>
+              OSINT, Attack Surface &amp; Threat Intelligence Workbench
+            </p>
           </div>
 
-          <div>
-            <label className={labelClass}>Password</label>
-            <input
-              type="password"
-              className={inputClass}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Enter password"
-            />
-          </div>
+          <form onSubmit={handleLogin} className="space-y-4" autoComplete="off">
+            <div>
+              <label className={labelCls}>Username</label>
+              <input
+                type="text"
+                className={inputCls}
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="shadowhorn"
+                autoFocus
+              />
+            </div>
 
-          {error && (
-            <p className="text-red-400 text-sm font-semibold text-center">{error}</p>
-          )}
+            <div>
+              <label className={labelCls}>Password</label>
+              <input
+                type="password"
+                className={inputCls}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="Enter password"
+              />
+            </div>
 
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full bg-blue-600 hover:bg-blue-500 text-white py-2.5 rounded-lg font-semibold transition shadow-lg disabled:opacity-50"
+            {error && (
+              <div className="px-3 py-2 rounded-md border border-red-500/30 bg-red-500/10 text-red-400 text-[12px]">
+                {error}
+              </div>
+            )}
+
+            <button type="submit" disabled={loading} className={primaryBtnCls}>
+              {loading ? "Signing in..." : "Sign in"}
+            </button>
+          </form>
+
+          <div
+            className={`pt-4 border-t text-[12px] leading-relaxed ${
+              isDark ? "border-[#20222b] text-zinc-400" : "border-zinc-200 text-zinc-500"
+            }`}
           >
-            {loading ? "Authenticating..." : "Login"}
-          </button>
-        </form>
+            Default user: <span className="font-mono font-medium">shadowhorn</span>. Installed via CLI? Run{" "}
+            <code
+              className={`px-1.5 py-0.5 rounded font-mono text-[11px] border ${
+                isDark ? "bg-[#16181f] border-[#262934] text-zinc-200" : "bg-zinc-100 border-zinc-200 text-zinc-800"
+              }`}
+            >
+              shadowhorn creds --reveal
+            </code>
+            .
+          </div>
+        </div>
 
-        <p className={`text-center text-xs mt-5 font-mono ${isDark ? "text-gray-600" : "text-gray-400"}`}>
-          &copy; ShadowHorn &mdash; Intelligence Platform 2026
+        <p className={`text-center text-[11px] ${mutedCls}`}>
+          ShadowHorn &middot; Local Self-Hosted Instance
         </p>
       </div>
     </div>

@@ -328,13 +328,18 @@ const DataCorrelation = () => {
   };
 
   return (
-    <div className={`flex h-screen overflow-hidden ${isDark ? "bg-gradient-to-b from-gray-900 via-gray-900 to-black" : "bg-gray-50"}`}>
+    <div className="flex h-screen overflow-hidden app-shell">
       <Sidebar />
-      <div className="flex-1 flex flex-col p-6 overflow-auto relative">
+      <div className="flex-1 flex flex-col px-6 py-4 overflow-auto relative min-h-0">
         <Topbar />
 
         {/* Page Header */}
-        <h1 className={`text-3xl font-bold mb-6 ${isDark ? "text-white" : "text-gray-900"}`}>Data Correlation</h1>
+        <div className="mb-5">
+          <h1 className="text-xl font-semibold tracking-tight">Correlation</h1>
+          <p className={`text-[13px] mt-0.5 ${isDark ? "text-zinc-400" : "text-zinc-500"}`}>
+            Correlate collected multi-platform records into a unified risk profile using local or OpenRouter models.
+          </p>
+        </div>
 
         {/* Correlation Options */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
