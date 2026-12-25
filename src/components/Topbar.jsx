@@ -6,6 +6,7 @@ import { clearAuth } from "../utils/auth";
 
 const ROUTE_TITLES = {
   "/dashboard": "Overview",
+  "/profiler": "Target Profiler",
   "/recon": "Recon",
   "/intelligence": "Threat Intel",
   "/node-visualization": "Entity Graph",
@@ -20,6 +21,7 @@ const ROUTE_TITLES = {
 
 const QUICK_PAGES = [
   { label: "Overview", path: "/dashboard", hint: "Workspace metrics & activity" },
+  { label: "Unified Target Profiler", path: "/profiler", hint: "Single-target profile, correlation & dossier" },
   { label: "Recon — Username Search", path: "/recon?tab=username", hint: "126+ platforms" },
   { label: "Recon — Email Investigation", path: "/recon?tab=email", hint: "DNS, PGP, breaches, stealers" },
   { label: "Recon — Domain & Infrastructure", path: "/recon?tab=domain", hint: "DNS, crt.sh, RDAP, TLS, ports" },

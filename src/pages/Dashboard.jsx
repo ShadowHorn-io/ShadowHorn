@@ -143,13 +143,23 @@ const Dashboard = () => {
               </button>
               <button
                 onClick={() => navigate("/recon")}
+                className={`h-8 px-3 rounded-md border text-[13px] font-medium transition cursor-pointer ${
+                  isDark
+                    ? "bg-[#111217] border-[#262934] text-zinc-200 hover:bg-[#1b1e27]"
+                    : "bg-white border-zinc-200 text-zinc-800 hover:bg-zinc-50"
+                }`}
+              >
+                Recon
+              </button>
+              <button
+                onClick={() => navigate("/profiler")}
                 className={`h-8 px-3.5 rounded-md text-[13px] font-medium transition cursor-pointer ${
                   isDark
                     ? "bg-zinc-100 text-zinc-950 hover:bg-white"
                     : "bg-zinc-900 text-white hover:bg-zinc-800"
                 }`}
               >
-                New Recon
+                New Profile
               </button>
             </div>
           </div>

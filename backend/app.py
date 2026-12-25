@@ -42,6 +42,10 @@ from cases import (
     render_case_markdown,
     update_case,
 )
+from unified_profiler import (
+    render_profile_html,
+    run_unified_profile_async,
+)
 
 # -----------------------------
 # AI Correlation Module
@@ -2209,6 +2213,144 @@ def api_case_report(case_id):
         )
     html_text = render_case_html(doc)
     return Response(html_text, mimetype="text/html; charset=utf-8")
+
+
+@app.route("/api/profiler/run", methods=["POST"])
+@require_auth
+def api_profiler_run():
+    """Run an end-to-end Unified Target Profile (keyless + any configured API keys) & correlate."""
+    payload = request.get_json() or {}
+    target = (payload.get("target") or "").strip()
+    secondary_hint = (payload.get("secondary_hint") or "").strip()
+    if not target:
+        return jsonify({"error": "target is required"}), 400
+    api_keys = get_saved_keys()
+    try:
+        profile = asyncio.run(
+            run_unified_profile_async(target, secondary_hint=secondary_hint, api_keys=api_keys)
+        )
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"error": f"Unified profile failed: {exc}"}), 500
+
+    try:
+        data_db["unified_profiles"].insert_one(dict(profile))
+    except Exception as exc:
+        print(f"MongoDB save error for unified_profiles: {exc}")
+
+    return jsonify({"status": "success", "profile": profile}), 200
+
+
+@app.route("/api/profiler/profiles", methods=["GET"])
+@require_auth
+def api_profiler_list():
+    """Search and list saved Unified Target Profiles."""
+    q = (request.args.get("q") or "").strip().lower()
+    limit = min(max(int(request.args.get("limit", 40)), 1), 100)
+    proj = {
+        "_id": 0,
+        "id": 1,
+        "target": 1,
+        "target_type": 1,
+        "secondary_hint": 1,
+        "created_at": 1,
+        "elapsed_seconds": 1,
+        "correlation.risk_score": 1,
+        "correlation.risk_level": 1,
+        "correlation.entities.accounts_total": 1,
+        "correlation.entities.cves_total": 1,
+        "correlation.entities.breaches": 1,
+        "correlation.sources_mode.mode": 1,
+        "correlation.sources_mode.api_keys_active": 1,
+        "graph.node_count": 1,
+        "graph.edge_count": 1,
+    }
+    docs = list(data_db["unified_profiles"].find({}, proj).sort("created_at", -1).limit(limit))
+    if q:
+        docs = [
+            d
+            for d in docs
+            if q in (d.get("target") or "").lower()
+            or q in (d.get("target_type") or "").lower()
+            or q in (d.get("secondary_hint") or "").lower()
+        ]
+    return jsonify({"profiles": docs}), 200
+
+
+@app.route("/api/profiler/profiles/<profile_id>", methods=["GET"])
+@require_auth
+def api_profiler_get(profile_id):
+    doc = data_db["unified_profiles"].find_one({"id": profile_id}, {"_id": 0})
+    if not doc:
+        return jsonify({"error": "Profile not found"}), 404
+    return jsonify({"status": "success", "profile": doc}), 200
+
+
+@app.route("/api/profiler/profiles/<profile_id>", methods=["DELETE"])
+@require_auth
+def api_profiler_delete(profile_id):
+    res = data_db["unified_profiles"].delete_one({"id": profile_id})
+    if not res.deleted_count:
+        return jsonify({"error": "Profile not found"}), 404
+    return jsonify({"status": "deleted", "id": profile_id}), 200
+
+
+@app.route("/api/profiler/profiles/<profile_id>/report", methods=["GET"])
+@require_auth
+def api_profiler_report(profile_id):
+    doc = data_db["unified_profiles"].find_one({"id": profile_id}, {"_id": 0})
+    if not doc:
+        return jsonify({"error": "Profile not found"}), 404
+    return Response(render_profile_html(doc), mimetype="text/html; charset=utf-8")
+
+
+@app.route("/api/profiler/profiles/<profile_id>/create-case", methods=["POST"])
+@require_auth
+def api_profiler_create_case(profile_id):
+    """Promote a Unified Target Profile into a persistent Investigation Graph Case."""
+    doc = data_db["unified_profiles"].find_one({"id": profile_id}, {"_id": 0})
+    if not doc:
+        return jsonify({"error": "Profile not found"}), 404
+
+    corr = doc.get("correlation") or {}
+    sev_map = {"CRITICAL": "critical", "HIGH": "high", "MEDIUM": "medium", "LOW": "low", "CLEAN": "info"}
+    sev = sev_map.get(str(corr.get("risk_level") or "").upper(), "medium")
+    g = doc.get("graph") or {}
+    nodes = [{"data": n} for n in (g.get("nodes") or [])]
+    edges = [{"data": e} for e in (g.get("edges") or [])]
+    trail = [
+        {"time": (doc.get("created_at") or "")[11:19], "action": s.get("stage", "stage"), "target": s.get("target", ""), "summary": s.get("summary", "")}
+        for s in (doc.get("stages") or [])
+    ]
+    notes_lines = []
+    if doc.get("ai_assessment"):
+        notes_lines.extend(["AI Assessment:", doc["ai_assessment"], ""])
+    if corr.get("risk_factors"):
+        notes_lines.append("Correlated Risk Factors:")
+        for rf in corr["risk_factors"]:
+            notes_lines.append(f"- [{rf['severity'].upper()}] {rf['title']}: {rf['detail']}")
+        notes_lines.append("")
+    if corr.get("recommendations"):
+        notes_lines.append("Recommendations:")
+        for rec in corr["recommendations"]:
+            notes_lines.append(f"- {rec}")
+
+    case_doc = create_case(
+        data_db["graph_cases"],
+        {
+            "title": f"Profile: {doc.get('target')}",
+            "description": f"Unified {doc.get('target_type')} profile ({corr.get('risk_level', 'CLEAN')} {corr.get('risk_score', 0)}/100)",
+            "severity": sev,
+            "status": "open",
+            "tags": [doc.get("target_type") or "osint", "unified-profile"],
+            "notes": "\n".join(notes_lines),
+            "nodes": nodes,
+            "edges": edges,
+            "trail": trail,
+        },
+    )
+    return jsonify({"status": "success", "case": case_doc}), 201
 
 
 @app.route("/api/health", methods=["GET"])
