@@ -301,7 +301,12 @@ const NodeVisualization = () => {
 
     authFetch("/api/list-identifiers")
       .then((r) => r.json())
-      .then((d) => setCorrelations(d.identifiers || []))
+      .then((d) => {
+        const list = (d.identifiers || [])
+          .map((item) => (typeof item === "string" ? { identifier: item, platforms: [] } : item))
+          .filter((item) => item && item.identifier);
+        setCorrelations(list);
+      })
       .catch(() => {});
   }, []);
 
@@ -828,11 +833,15 @@ const NodeVisualization = () => {
               )}
               {correlations.length > 0 && (
                 <optgroup label="Correlations">
-                  {correlations.map((id) => (
-                    <option key={`corr-${id}`} value={`corr::${id}::`}>
-                      [Correlation] {id}
-                    </option>
-                  ))}
+                  {correlations.map((item) => {
+                    const ident = typeof item === "string" ? item : item.identifier;
+                    const plats = Array.isArray(item?.platforms) && item.platforms.length ? ` (${item.platforms.length} sources)` : "";
+                    return (
+                      <option key={`corr-${ident}`} value={`corr::${ident}::`}>
+                        [Correlation] {ident}{plats}
+                      </option>
+                    );
+                  })}
                 </optgroup>
               )}
             </select>
