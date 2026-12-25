@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useContext, useCallback } from "react";
-import { useNavigate } from "react-router-dom";
+import React, { useState, useEffect, useRef, useContext, useCallback } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import Sidebar from "../components/Sidebar";
 import Topbar from "../components/Topbar";
 import { ThemeContext } from "../contexts/ThemeContext";
@@ -418,6 +418,8 @@ const IntelligenceAnalysis = () => {
   const { theme } = useContext(ThemeContext);
   const isDark = theme === "dark";
 
+  const [searchParams] = useSearchParams();
+  const lastDeepLinkRef = useRef("");
   const [iocInput, setIocInput] = useState("");
   const [detectedType, setDetectedType] = useState("unknown");
   const [loading, setLoading] = useState(false);
@@ -533,6 +535,21 @@ const IntelligenceAnalysis = () => {
     setActiveTab("lookup");
   };
 
+  // Auto-run deep-linked ?ioc=... or open ?tab=bulk from Topbar / ReconSuite
+  useEffect(() => {
+    const qTab = searchParams.get("tab");
+    const qIoc = searchParams.get("ioc");
+    if (qTab && ["lookup", "bulk", "cve", "history"].includes(qTab)) {
+      setActiveTab(qTab);
+    }
+    if (qIoc && qIoc.trim() && lastDeepLinkRef.current !== qIoc.trim()) {
+      lastDeepLinkRef.current = qIoc.trim();
+      setActiveTab("lookup");
+      setIocInput(qIoc.trim());
+      handleLookup(qIoc.trim());
+    }
+  }, [searchParams]);
+
   const typeConfig = IOC_TYPES[detectedType] || IOC_TYPES.unknown;
   const score = result?.threat_score?.score ?? null;
   const severity = result?.threat_score?.severity || "unknown";
@@ -613,7 +630,7 @@ const IntelligenceAnalysis = () => {
   };
 
   return (
-    <div className={`flex h-screen overflow-hidden ${isDark ? "bg-gradient-to-b from-gray-900 via-gray-900 to-black text-white" : "bg-gray-50 text-gray-900"}`}>
+    <div className={`flex h-screen overflow-hidden ${isDark ? "sh-canvas text-slate-100" : "sh-canvas-light text-slate-900"}`}>
       <Sidebar />
       <div className="flex-1 flex flex-col p-6 overflow-auto min-h-0">
         <Topbar />

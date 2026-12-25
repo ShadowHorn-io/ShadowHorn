@@ -40,7 +40,14 @@ function App() {
     <ThemeProvider>
       <Router>
         <ErrorBoundary>
-          <Suspense fallback={<div className="flex items-center justify-center min-h-screen bg-gray-900 text-white">Loading...</div>}>
+          <Suspense
+            fallback={
+              <div className="flex flex-col items-center justify-center gap-3 min-h-screen sh-canvas text-slate-200">
+                <div className="w-8 h-8 rounded-full border-2 border-cyan-500/30 border-t-cyan-400 animate-spin" />
+                <span className="font-mono text-xs tracking-wider text-slate-400">LOADING SHADOWHORN MODULE...</span>
+              </div>
+            }
+          >
             <Routes>
               <Route
                 path="/login"
