@@ -30,13 +30,20 @@ const SEVERITY_CONFIG = {
   unknown: { bg: "bg-gray-500", ring: "ring-gray-400", text: "text-gray-400", label: "N/A" },
 };
 
-// Auto-detect IOC type on the client side for badge display
+// Auto-detect IOC type on the client side (supports defanged notation & IPv6)
 function detectIOCType(value) {
-  value = value.trim();
+  value = (value || "")
+    .trim()
+    .replace(/^hxxps/i, "https")
+    .replace(/^hxxp/i, "http")
+    .replace(/\[\.\]/g, ".")
+    .replace(/\(\.\)/g, ".")
+    .replace(/\[:\]/g, ":");
   if (!value) return "unknown";
   if (/^CVE-\d{4}-\d{4,}$/i.test(value)) return "cve";
   if (/^https?:\/\//i.test(value)) return "url";
   if (/^(?:(?:25[0-5]|2[0-4]\d|[01]?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|[01]?\d\d?)$/.test(value)) return "ip";
+  if (/^[0-9a-fA-F:]+$/.test(value) && value.includes(":")) return "ip";
   if (/^[0-9a-fA-F]{32}$/.test(value) || /^[0-9a-fA-F]{40}$/.test(value) || /^[0-9a-fA-F]{64}$/.test(value)) return "hash";
   if (/^(?!-)[A-Za-z0-9-]{1,63}(?<!-)(\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,}$/.test(value)) return "domain";
   return "unknown";
@@ -203,6 +210,36 @@ const KeyFindings = ({ result, isDark }) => {
     findings.push({
       severity: nvd.score >= 9 ? "critical" : nvd.score >= 7 ? "high" : nvd.score >= 4 ? "medium" : "low",
       text: `NVD: ${nvd.cve_id} — CVSS ${nvd.score} (${nvd.severity}) — ${(nvd.description || "").substring(0, 120)}...`
+    });
+  }
+
+  // CISA KEV (Actively Exploited in the Wild)
+  const kev = sources.cisa_kev;
+  if (kev && kev.in_kev) {
+    findings.push({
+      severity: "critical",
+      text: `CISA KEV: ACTIVELY EXPLOITED (${kev.vendor} ${kev.product}) — added ${kev.date_added}, ransomware: ${kev.known_ransomware_campaign_use || "Unknown"}`
+    });
+  }
+
+  // FIRST EPSS (Exploit Probability)
+  const epss = sources.epss;
+  if (epss && epss.found) {
+    const pct = epss.probability_percent || 0;
+    findings.push({
+      severity: pct >= 50 ? "critical" : pct >= 15 ? "high" : pct >= 5 ? "medium" : "low",
+      text: `FIRST EPSS: ${pct}% exploitation probability (top ${(100 - (epss.percentile || 0)).toFixed(1)}% of CVEs)`
+    });
+  }
+
+  // Shodan InternetDB (keyless)
+  const idb = sources.internetdb;
+  if (idb && idb.found) {
+    const vCount = idb.vuln_count || 0;
+    const pCount = idb.open_port_count || 0;
+    findings.push({
+      severity: vCount > 0 ? "high" : pCount > 5 ? "medium" : "low",
+      text: `Shodan InternetDB (keyless): ${pCount} open port(s) [${(idb.ports || []).slice(0, 8).join(", ")}], ${vCount} known CVE(s)`
     });
   }
 
@@ -388,6 +425,10 @@ const IntelligenceAnalysis = () => {
   const [error, setError] = useState("");
   const [history, setHistory] = useState([]);
   const [activeTab, setActiveTab] = useState("lookup");
+  const [bulkText, setBulkText] = useState("");
+  const [bulkLoading, setBulkLoading] = useState(false);
+  const [bulkResult, setBulkResult] = useState(null);
+  const [bulkError, setBulkError] = useState("");
 
   // Investigation system
   const [investigations, setInvestigations] = useState([]);
@@ -497,15 +538,67 @@ const IntelligenceAnalysis = () => {
   const severity = result?.threat_score?.severity || "unknown";
   const sourceNames = result?.sources ? Object.keys(result.sources) : [];
 
+  const handleBulkLookup = async () => {
+    if (!bulkText.trim()) return;
+    setBulkLoading(true);
+    setBulkError("");
+    setBulkResult(null);
+    try {
+      const res = await authFetch("/api/threat-intel/bulk-lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: bulkText,
+          investigation_id: activeInvestigation || undefined,
+          max_iocs: 25,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setBulkError(data.error || "Bulk lookup failed");
+      } else {
+        setBulkResult(data);
+        fetchHistory();
+        fetchInvestigations();
+      }
+    } catch (e) {
+      setBulkError("Unable to connect to server");
+    } finally {
+      setBulkLoading(false);
+    }
+  };
+
+  const handleExport = async (format) => {
+    const query = activeInvestigation ? `?investigation_id=${encodeURIComponent(activeInvestigation)}` : "";
+    try {
+      const res = await authFetch(`/api/threat-intel/export/${format}${query}`);
+      if (!res.ok) return;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = format === "stix" ? "shadowhorn-cti-stix21.json" : "shadowhorn-cti-iocs.csv";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      console.error("Export failed:", e);
+    }
+  };
+
   const SOURCE_LABELS = {
     virustotal: "VirusTotal",
     shodan: "Shodan",
+    internetdb: "Shodan InternetDB (Keyless)",
     abuseipdb: "AbuseIPDB",
     alienvault_otx: "AlienVault OTX",
     threatfox: "ThreatFox",
     urlhaus: "URLhaus",
     malwarebazaar: "MalwareBazaar",
     nvd: "NVD / CVE",
+    cisa_kev: "CISA KEV (Exploited)",
+    epss: "FIRST EPSS",
   };
 
   const SOURCE_ICONS = {
@@ -529,26 +622,106 @@ const IntelligenceAnalysis = () => {
           Threat Intelligence
         </h1>
 
-        {/* Tabs */}
-        <div className="flex gap-2 mb-6">
-          {[
-            { id: "lookup", label: "IOC Lookup" },
-            { id: "cve", label: "CVE Search" },
-            { id: "history", label: "History" },
-          ].map(tab => (
+        {/* Tabs + Standard CTI Exports */}
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+          <div className="flex flex-wrap gap-2">
+            {[
+              { id: "lookup", label: "IOC Lookup" },
+              { id: "bulk", label: "Bulk / Log Extractor" },
+              { id: "cve", label: "CVE Search" },
+              { id: "history", label: "History" },
+            ].map(tab => (
+              <button
+                key={tab.id}
+                onClick={() => setActiveTab(tab.id)}
+                className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
+                  activeTab === tab.id
+                    ? "bg-blue-600 text-white"
+                    : isDark ? "bg-white/5 text-gray-400 hover:bg-white/10" : "bg-gray-200 text-gray-600 hover:bg-gray-300"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex gap-2">
             <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id)}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition ${
-                activeTab === tab.id
-                  ? "bg-blue-600 text-white"
-                  : isDark ? "bg-white/5 text-gray-400 hover:bg-white/10" : "bg-gray-200 text-gray-600 hover:bg-gray-300"
-              }`}
+              onClick={() => handleExport("stix")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${isDark ? "bg-white/5 border-white/15 hover:bg-white/10 text-blue-300" : "bg-white border-gray-300 hover:bg-gray-100 text-blue-700"}`}
+              title="Export IOCs as STIX 2.1 JSON Bundle (OpenCTI / MISP / Sentinel compatible)"
             >
-              {tab.label}
+              Export STIX 2.1
             </button>
-          ))}
+            <button
+              onClick={() => handleExport("csv")}
+              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition ${isDark ? "bg-white/5 border-white/15 hover:bg-white/10 text-emerald-300" : "bg-white border-gray-300 hover:bg-gray-100 text-emerald-700"}`}
+              title="Export IOCs as RFC-4180 CSV"
+            >
+              Export CSV
+            </button>
+          </div>
         </div>
+
+        {/* Bulk / Defanged Log Extractor Tab */}
+        {activeTab === "bulk" && (
+          <div className="space-y-5 max-w-5xl">
+            <div className={`rounded-2xl border p-5 ${isDark ? "glass-card bg-white/5 border-white/10" : "bg-white border-gray-200 shadow-sm"}`}>
+              <h3 className="font-semibold mb-1">Bulk IOC &amp; Defanged Log Extractor</h3>
+              <p className={`text-xs mb-3 ${isDark ? "text-gray-400" : "text-gray-500"}`}>
+                Paste raw SIEM alerts, phishing headers, threat reports, or defanged IOCs (e.g. <code>hxxps://bad[.]example[.]com</code>, <code>1[.]2[.]3[.]4</code>, <code>CVE-2021-44228</code>). ShadowHorn auto-refangs, extracts, and enriches up to 25 indicators in parallel.
+              </p>
+              <textarea
+                rows={6}
+                value={bulkText}
+                onChange={(e) => setBulkText(e.target.value)}
+                placeholder={"Paste logs or indicators here...\nExample:\nSuspicious callback to hxxps://evil[.]example[.]org/stage2 from 45[.]33[.]32[.]156 exploiting CVE-2021-44228"}
+                className={`w-full p-3 rounded-xl border font-mono text-xs ${isDark ? "bg-black/40 border-gray-600 text-white placeholder-gray-500" : "bg-gray-50 border-gray-300 text-gray-900 placeholder-gray-400"} focus:outline-none focus:border-blue-400`}
+              />
+              <div className="flex items-center justify-between gap-3 mt-3">
+                <span className={`text-xs ${isDark ? "text-gray-400" : "text-gray-500"}`}>
+                  {activeInvestigation ? "Results will be linked to the selected investigation." : "Tip: select an investigation on the IOC Lookup tab to group bulk results."}
+                </span>
+                <button
+                  onClick={handleBulkLookup}
+                  disabled={bulkLoading || !bulkText.trim()}
+                  className="px-5 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-semibold text-sm disabled:opacity-50 transition"
+                >
+                  {bulkLoading ? "Extracting & Enriching..." : "Extract & Enrich All"}
+                </button>
+              </div>
+            </div>
+
+            {bulkError && (
+              <div className="p-4 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-sm">{bulkError}</div>
+            )}
+
+            {bulkResult && (
+              <div className={`rounded-2xl border p-5 ${isDark ? "bg-white/5 border-white/10" : "bg-white border-gray-200 shadow-sm"}`}>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <h4 className="font-semibold text-sm">
+                    Enriched {bulkResult.total_extracted} Indicator(s)
+                  </h4>
+                  <div className="flex flex-wrap gap-1.5 text-xs">
+                    {Object.entries(bulkResult.severity_counts || {}).map(([sev, count]) => (
+                      <span key={sev} className={`px-2 py-0.5 rounded-full font-semibold ${(SEVERITY_CONFIG[sev] || SEVERITY_CONFIG.unknown).bg} text-white`}>
+                        {sev.toUpperCase()}: {count}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+                <HistoryTable
+                  history={bulkResult.results || []}
+                  onSelect={(ioc) => {
+                    setIocInput(ioc);
+                    setActiveTab("lookup");
+                    handleLookup(ioc);
+                  }}
+                  isDark={isDark}
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         {/* IOC Lookup Tab */}
         {activeTab === "lookup" && (
